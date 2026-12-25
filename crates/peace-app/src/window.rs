@@ -1,0 +1,1619 @@
+//! The main window: creates Peace's controls and connects them to the state.
+use crate::{
+    audio::{self, Audio, Command},
+    form::{self, Form},
+    graph::{self, Curve},
+    lang::Texts,
+    layout::{self, id::{self, band, band_of}, Class, Font, Item, Layout, Params, Sizes},
+    level, measure,
+    picture::{Icon, Pictures, FILTERS},
+    state::State,
+    store::{self, Store},
+    win::{self, Fonts},
+    writer::Writer,
+};
+use peace_core::{dsp, edit, model::{Filter, MAX_BANDS, MIN_BANDS}, num};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, time::Duration};
+use windows::{
+    core::{w, HSTRING, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED},
+        UI::{Controls::{Dialogs::*, *}, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+pub const TITLE: &str = concat!("Peter's Equalizer APO Configuration Extension (Peace-rs) ", env!("CARGO_PKG_VERSION"));
+const SHORT: &str = "Peace-rs";
+pub const CLASS: PCWSTR = w!("PeaceRs");
+const HOME: PCWSTR = w!("https://github.com/pleechka/peace-rs#readme");
+const PEACE: PCWSTR = w!("https://sourceforge.net/projects/peace-equalizer-apo-extension/");
+
+/// Messages the window sends to itself.
+const TRAY: u32 = WM_APP + 6;
+/// A second start shows the first window instead.
+pub const SHOW: u32 = WM_APP + 7;
+const RIGHT_CLICK: u32 = WM_APP + 10;
+const WHEEL: u32 = WM_APP + 11;
+const WRITTEN: u32 = WM_APP + 12;
+
+/// Missing in the windows crate.
+const TBM_GETPOS: u32 = WM_USER;
+const TEXT_CALLBACK: *mut u16 = -1isize as _;
+
+const SAVE_TIMER: usize = 1;
+const MEASURE_TIMER: usize = 2;
+const SAVE_AFTER: u32 = 800;
+/// Trackbars count in hundredths of a dB.
+const PER_DB: f64 = 100.0;
+const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_MINIMIZEBOX.0 | WS_CAPTION.0 | WS_POPUP.0 | WS_SYSMENU.0);
+const EFFECT_PARTS: [&str; 9] = ["L", "C", "R", "SUB", "SL", "SR", "RL", "RC", "RR"];
+
+pub struct Options {
+    pub dir: Option<PathBuf>,
+    pub fps: f32,
+    pub demo: bool,
+    pub measure: Option<(Duration, PathBuf)>,
+    pub language: Option<String>,
+}
+
+pub struct App {
+    pub hwnd: HWND,
+    pub items: HashMap<u16, HWND>,
+    /// All controls with their description, also the labels that share a number.
+    pub controls: Vec<(Item, HWND)>,
+    pub state: State,
+    pub texts: Texts,
+    // Audio goes first: its thread posts to the bars.
+    pub audio: Audio,
+    pictures: Pictures,
+    fonts: Fonts,
+    /// What the lists show.
+    lists: RefCell<HashMap<u16, Vec<String>>>,
+    icon: Icon,
+    sizes: Sizes,
+    wide_list: bool,
+    pub small: bool,
+    tips: HWND,
+    tip: Vec<u16>,
+    /// The edit field with the cursor and its text before typing.
+    editing: Option<(u16, String)>,
+    /// The slider the arrow buttons move.
+    pub selected_band: Option<usize>,
+    popup_band: usize,
+    volume: Option<(u32, bool)>,
+    dragging: bool,
+    anticlip: bool,
+    taskbar: Option<ITaskbarList3>,
+    clip_step: f64,
+    wheel: f64,
+    shape: (f64, f64, f64),
+    confirm: i32,
+    esc_to_tray: bool,
+    graph: HWND,
+    tray: Option<Icon>,
+    problem: Option<String>,
+    quit: bool,
+    measure: Option<(Duration, PathBuf, Vec<f64>)>,
+    /// Tests answer questions beforehand; a window nobody sees must not wait.
+    pub answers: Option<Vec<String>>,
+}
+
+// ---------------------------------------------------------------- start and end
+
+/// Creates the window; it is shown by `run`.
+pub fn create(options: Options) -> HWND {
+    let icon = Icon::new("red", 32);
+    level::register();
+    win::register(CLASS, Some(procedure), icon.0);
+    // SAFETY: plain window calls. The window owns the App until it is destroyed.
+    unsafe {
+        let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES });
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &HSTRING::from(TITLE), STYLE, 0, 0, 200, 200, None, None, Some(win::instance()), None).unwrap_or_default();
+        let app = Box::new(RefCell::new(App::new(hwnd, options, icon)));
+        app.borrow_mut().rebuild();
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(app) as isize);
+        hwnd
+    }
+}
+
+pub fn run(options: Options) {
+    let measured = options.measure.as_ref().map(|m| m.0);
+    let hwnd = create(options);
+    // SAFETY: plain window calls and the usual message loop.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        if let Some(length) = measured {
+            measure::start();
+            SetTimer(Some(hwnd), MEASURE_TIMER, 500, None);
+            with(hwnd, |a| a.measure.as_mut().unwrap().0 = length);
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_KEYDOWN && GetAncestor(msg.hwnd, GA_ROOT) == hwnd && with(hwnd, |a| a.key(VIRTUAL_KEY(msg.wParam.0 as u16))) == Some(true) {
+                after(hwnd);
+                continue;
+            }
+            if IsDialogMessageW(hwnd, &msg).as_bool() { continue; }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+/// Runs `f` with the App of a window, unless it is busy or gone.
+pub fn with<R>(hwnd: HWND, f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    // SAFETY: the pointer is set in `create` and cleared before the App is freed; one thread uses it.
+    let cell = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<App>).as_ref() }?;
+    let mut app = cell.try_borrow_mut().ok()?;
+    Some(f(&mut app))
+}
+
+/// Destroying the window sends messages, so it waits until the App is free.
+/// Those messages end up here again, but only the first one may destroy.
+fn after(hwnd: HWND) {
+    if with(hwnd, |a| std::mem::take(&mut a.quit)) == Some(true) {
+        // SAFETY: a window of this thread.
+        unsafe { let _ = DestroyWindow(hwnd); }
+    }
+}
+
+unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match msg {
+        // Answered without the App, which is busy when it changes a label itself.
+        WM_CTLCOLORSTATIC => {
+            let id = GetDlgCtrlID(HWND(l.0 as _)) as u16;
+            let color = match id { id::DONATE => Some(0x00FF_915B), id::ERROR => Some(0x0000_00FF), _ => None };
+            if let Some(color) = color {
+                let dc = HDC(w.0 as _);
+                SetTextColor(dc, COLORREF(color));
+                SetBkColor(dc, COLORREF(GetSysColor(COLOR_BTNFACE)));
+                return LRESULT(GetSysColorBrush(COLOR_BTNFACE).0 as isize);
+            }
+        }
+        WM_SETCURSOR if matches!(GetDlgCtrlID(HWND(w.0 as _)) as u16, id::DONATE | id::PAYPAL) => {
+            SetCursor(LoadCursorW(None, IDC_HAND).ok());
+            return LRESULT(1);
+        }
+        WM_DESTROY => {
+            let app = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *mut RefCell<App>;
+            // The children are still there, so the audio thread stops before they go.
+            if !app.is_null() { drop(Box::from_raw(app)); }
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    let done = with(h, |app| app.message(msg, w.0, l.0)).flatten();
+    after(h);
+    done.map_or_else(|| DefWindowProcW(h, msg, w, l), LRESULT)
+}
+
+/// Sliders and filter buttons pass right clicks and the mouse wheel on.
+unsafe extern "system" fn child(h: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usize, _: usize) -> LRESULT {
+    let parent = GetParent(h).unwrap_or_default();
+    match msg {
+        WM_RBUTTONDOWN => win::post(parent, RIGHT_CLICK, id, 0),
+        WM_RBUTTONUP | WM_CONTEXTMENU => {}
+        WM_MOUSEWHEEL => win::post(parent, WHEEL, id, ((w.0 >> 16) as i16) as isize),
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(h, Some(child), id);
+            return DefSubclassProc(h, msg, w, l);
+        }
+        _ => return DefSubclassProc(h, msg, w, l),
+    }
+    LRESULT(0)
+}
+
+impl App {
+    fn new(hwnd: HWND, options: Options, icon: Icon) -> Self {
+        let store = Store::open(options.dir);
+        let handle = hwnd.0 as isize;
+        let writer = Writer::new(store.dir.clone(), move || win::post(HWND(handle as _), WRITTEN, 0, 0));
+        let included = store.included();
+        let state = State::new(store, writer);
+        let ini = &state.settings;
+        let texts = Texts::new(options.language.as_deref().or(ini.get("General", "Language")).unwrap_or("English"));
+        let number = |section, key, default| ini.number(section, key, default);
+        let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
+        App {
+            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Fonts::new(), lists: Default::default(), icon,
+            sizes: Sizes::from_settings(ini), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
+            tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
+            anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: number("General", "Pre Amplifying Hotkey Step", 1.0).abs().max(0.1),
+            wheel: number("Changing Sliders", "Mousewheel Value", 1.0),
+            shape: (number("Changing Sliders", "Add dB Value", 0.5), number("Changing Sliders", "Expand dB Ratio", 1.25), number("Changing Sliders", "Compress dB Ratio", 0.8)),
+            confirm: number("General", "Confirm Configuration", 2.0) as i32, esc_to_tray: number("General", "Esc To Tray", 0.0) == 1.0,
+            graph: HWND::default(), tray: None, quit: false, measure: options.measure.map(|(t, f)| (t, f, Vec::new())), answers: None,
+            problem, state, texts,
+        }
+    }
+
+    /// Fits the controls to another number of sliders or another view.
+    pub fn rebuild(&mut self) {
+        let visible = win::style(self.hwnd) & WS_VISIBLE.0 != 0;
+        self.audio.tell(Command::Bars(0, 0, 0));
+        if visible { win::send(self.hwnd, WM_SETREDRAW, 0, 0); }
+        let (_, _, fw, fh) = win::frame(STYLE, WINDOW_EX_STYLE(0));
+        let first = win::client(self.hwnd).right <= 200 && !visible;
+        let ini = |key| self.state.settings.number("General", key, -1.0) as i32;
+        let at = win::window_rect(self.hwnd);
+        let at = if first { POINT { x: ini("Window Main X Position"), y: ini("Window Main Y Position") } } else { POINT { x: at.left, y: at.top } };
+        let work = win::work_area(at);
+        let l = {
+            let fonts = &self.fonts;
+            layout::build(&Params {
+                bands: self.state.shown, wide_list: self.wide_list, small: self.small, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
+                gain: self.state.limits.gain, preamp: self.state.limits.preamp, texts: &self.texts, width_of: &|text, font| fonts.width(text, font) + if font == Font::Link { 12 } else { 8 },
+            })
+        };
+        let (w, h) = (l.width + fw, l.height + fh);
+        // Like Peace: in the middle unless a place was stored, and always on the screen.
+        let (x, y) = if first && at.x == -1 && at.y == -1 { ((work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2) } else { (at.x, at.y) };
+        let (x, y) = (x.min(work.right - w).max(work.left), y.min(work.bottom - h).max(work.top));
+        // SAFETY: plain window calls on own windows.
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            if self.tips.is_invalid() {
+                self.tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(self.hwnd), None, Some(win::instance()), None).unwrap_or_default();
+                win::send(self.tips, TTM_SETMAXTIPWIDTH, 0, 1000);
+            }
+        }
+        self.place_controls(&l);
+        if self.editing.as_ref().is_some_and(|e| !self.items.contains_key(&e.0)) { self.editing = None; }
+        self.fill();
+        if visible {
+            win::send(self.hwnd, WM_SETREDRAW, 1, 0);
+            // SAFETY: plain window call.
+            unsafe { let _ = RedrawWindow(Some(self.hwnd), None, None, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN); }
+        }
+        if let Some(meter) = self.item(id::METER) {
+            let volume = self.item(id::VOLUME_METER).unwrap_or_default();
+            self.audio.tell(Command::Bars(meter.0 as isize, volume.0 as isize, level::span(win::client(meter).right)));
+        }
+        self.watch();
+    }
+
+    /// Creating a control takes Windows about half a millisecond, moving one
+    /// next to nothing. So everything that is there already is used again.
+    fn place_controls(&mut self, l: &Layout) {
+        let mut old = std::mem::take(&mut self.controls);
+        self.items.clear();
+        let mut previous = HWND_TOP;
+        for i in &l.items {
+            let h = match old.iter().position(|(o, _)| o.same_control(i)) {
+                Some(n) => {
+                    let (o, h) = old.swap_remove(n);
+                    if (o.x, o.y, o.w, o.h) != (i.x, i.y, i.w, i.h) {
+                        // SAFETY: a control of this window.
+                        unsafe { let _ = SetWindowPos(h, None, i.x, i.y, i.w, i.h, SWP_NOZORDER | SWP_NOACTIVATE); }
+                    }
+                    h
+                }
+                None => self.create_control(i, previous),
+            };
+            if i.class == Class::Slider { self.set_up_slider(h, i.id, l.thumb); }
+            if matches!(i.id, id::WIDE_LIST | id::SMALL) { self.set_picture(i, h); }
+            previous = h;
+            self.items.insert(i.id, h);
+            self.controls.push((i.clone(), h));
+        }
+        for (i, h) in old {
+            if i.class == Class::Static {
+                // Windows shows a copy of pictures with transparent parts and leaves it to us to free it.
+                let copy = win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, 0);
+                if copy != 0 && !self.pictures.owns(copy) && copy != self.big_icon().0 as isize {
+                    // SAFETY: nobody else knows this bitmap.
+                    unsafe { let _ = DeleteObject(HGDIOBJ(copy as _)); }
+                }
+            }
+            win::send(self.tips, TTM_DELTOOLW, 0, &self.tool(h) as *const _ as isize);
+            // SAFETY: a control of this window that is not needed any more.
+            unsafe { let _ = DestroyWindow(h); }
+        }
+        for (check, on) in [(id::ANTICLIP, self.anticlip), (id::TASKBAR, self.taskbar.is_some())] {
+            if let Some(h) = self.item(check) { win::send(h, BM_SETCHECK, on as usize, 0); }
+        }
+    }
+
+    /// `previous` decides the order of the Tab key.
+    fn create_control(&self, i: &Item, previous: HWND) -> HWND {
+        let class = match i.class {
+            Class::Static => win::STATIC, Class::Edit => win::EDIT, Class::Button => win::BUTTON, Class::Slider => TRACKBAR_CLASSW, Class::List => w!("ListBox"),
+            Class::Combo => w!("ComboBox"), Class::UpDown => UPDOWN_CLASSW, Class::Level => level::CLASS,
+        };
+        let h = win::control(self.hwnd, i.id, class, &i.text, (i.x, i.y, i.w, i.h), i.style, i.ex, self.fonts.get(i.font));
+        // SAFETY: controls of this window; `child` removes itself when the control goes.
+        unsafe {
+            let _ = SetWindowPos(h, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if matches!(band_of(i.id), Some((_, id::SLIDER | id::FILTER))) || i.id == id::PREAMP_SLIDER { let _ = SetWindowSubclass(h, Some(child), i.id as usize, 0); }
+        }
+        if i.class == Class::UpDown {
+            win::send(h, UDM_SETBUDDY, self.item(id::DELAY).unwrap_or_default().0 as usize, 0);
+            win::send(h, UDM_SETRANGE32, 0, 1_000_000);
+        }
+        self.set_picture(i, h);
+        self.lists.borrow_mut().remove(&i.id);
+        if !matches!(i.id, id::LABEL | id::EXPLANATION | id::ERROR) { self.add_tip(h); }
+        h
+    }
+
+    fn set_picture(&self, i: &Item, h: HWND) {
+        let set = match i.class { Class::Button => BM_SETIMAGE, Class::Static => STM_SETIMAGE, _ => return };
+        let picture = if i.id == id::ICON { self.big_icon().0 as isize } else { self.picture_of(i.id).map_or(0, |n| self.pictures.get(&n)) };
+        if picture != 0 { win::send(h, set, IMAGE_BITMAP.0 as usize, picture); }
+    }
+
+    fn set_up_slider(&self, h: HWND, control: u16, thumb: i32) {
+        let set = |msg, value: i32| { win::send(h, msg, 0, value as isize); };
+        let range = |limit: i32, low: i32| {
+            win::send(h, TBM_SETRANGEMIN, 0, low as isize);
+            win::send(h, TBM_SETRANGEMAX, 0, limit as isize);
+        };
+        if control == id::VOLUME {
+            range(100, 0);
+            win::send(h, TBM_SETTICFREQ, 25, 0);
+            win::send(h, TBM_SETTHUMBLENGTH, 20, 0);
+            return;
+        }
+        let limit = if control == id::PREAMP_SLIDER { self.state.limits.preamp } else { self.state.limits.gain } * PER_DB;
+        let ticks = self.state.settings.number("GUI", "Tick Ratio", 6.0).max(1.0);
+        range(limit as i32, -limit as i32);
+        win::send(h, TBM_SETTICFREQ, (limit / ticks) as usize, 0);
+        win::send(h, TBM_SETTHUMBLENGTH, thumb as usize, 0);
+        set(TBM_SETPAGESIZE, (self.wheel * PER_DB) as i32);
+        if control != id::PREAMP_SLIDER { set(TBM_SETLINESIZE, (self.wheel * PER_DB) as i32); }
+    }
+
+    /// Peace's 48 x 48 icon on the colour of the window.
+    fn big_icon(&self) -> HBITMAP {
+        thread_local! { static ICON: std::cell::Cell<isize> = const { std::cell::Cell::new(0) }; }
+        if ICON.get() == 0 {
+            let icon = Icon::new("red", 48);
+            // SAFETY: the bitmap is kept for the whole run, everything else is released.
+            unsafe {
+                let screen = GetDC(None);
+                let dc = CreateCompatibleDC(Some(screen));
+                let bitmap = CreateCompatibleBitmap(screen, 48, 48);
+                let old = SelectObject(dc, bitmap.into());
+                FillRect(dc, &RECT { left: 0, top: 0, right: 48, bottom: 48 }, GetSysColorBrush(COLOR_BTNFACE));
+                let _ = DrawIconEx(dc, 0, 0, icon.0, 48, 48, 0, None, DI_NORMAL);
+                SelectObject(dc, old);
+                let _ = DeleteDC(dc);
+                ReleaseDC(None, screen);
+                ICON.set(bitmap.0 as isize);
+            }
+        }
+        HBITMAP(ICON.get() as _)
+    }
+
+    fn picture_of(&self, control: u16) -> Option<String> {
+        let n = self.sizes.switch;
+        Some(match control {
+            id::SWITCH_ON => return Some(format!("on{n}")),
+            id::SWITCH_OFF => return Some(format!("off{n}")),
+            id::SPEAKER_ON => "speakeron", id::SPEAKER_OFF => "speakeroff", id::DETACH => "preampshow", id::ATTACH => "preamphide",
+            id::GEQ_OFF => "GraphicEQoff", id::GEQ_ON => "GraphicEQon", id::IMPORT => "importfile", id::AUTOEQ => "AutoEQ",
+            id::DOWN => "arrowdown", id::UP => "arrowup", id::LEFT | id::BAND_LEFT => "arrowleft", id::RIGHT | id::BAND_RIGHT => "arrowright",
+            id::SPEAKER_TOGGLE => "speakertoggle", id::SPEAKER_ADD => "speakeradd", id::SPEAKER_CHANGE => "speakerchange", id::SPEAKER_REMOVE => "speakerremove",
+            id::SPEAKER_COPY => "speakercopy", id::SPEAKER_PASTE => "speakerpaste", id::EFFECTS_ON | id::COMMANDS_ON => "changed", id::GRAPH => "graphshow", id::TEST => "headphones",
+            id::MORE => "plus", id::LESS => "minus", id::NO_PEAK => "nopeak", id::PEAK => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
+            id::AUTOMATION => "robotoff", id::MIDI => "midioff", id::PAYPAL => "paypalcreditcards",
+            id::WIDE_LIST => if self.wide_list { "shortlist" } else { "largelist" },
+            id::SMALL => if self.small { "maximize" } else { "minimize" },
+            id::TRAY if self.small => "totray",
+            id::DONE if self.small => "exit",
+            _ => return None,
+        }.into())
+    }
+
+    pub fn item(&self, id: u16) -> Option<HWND> {
+        self.items.get(&id).copied()
+    }
+
+    fn set(&self, id: u16, text: &str) {
+        if let Some(h) = self.item(id) { win::set_text(h, text); }
+    }
+
+    fn show(&self, id: u16, visible: bool) {
+        if let Some(h) = self.item(id) { win::show(h, visible); }
+    }
+
+    fn enable(&self, id: u16, on: bool) {
+        if let Some(h) = self.item(id) { win::enable(h, on); }
+    }
+
+    fn slide(&self, id: u16, position: i32) {
+        if let Some(h) = self.item(id) {
+            if win::send(h, TBM_GETPOS, 0, 0) != position as isize { win::send(h, TBM_SETPOS, 1, position as isize); }
+        }
+    }
+
+    fn position(&self, id: u16) -> i32 {
+        self.item(id).map_or(0, |h| win::send(h, TBM_GETPOS, 0, 0) as i32)
+    }
+
+    // ------------------------------------------------------------ showing the state
+
+    /// Shows the whole state.
+    pub fn fill(&mut self) {
+        self.fill_presets();
+        self.fill_speakers();
+        self.fill_devices();
+        self.fill_speaker();
+        self.fill_switches();
+        self.fill_volume();
+        self.fill_message();
+        self.fill_title();
+        self.select_band(self.selected_band);
+        self.enable(id::SPEAKER_PASTE, self.state.copied.is_some());
+        self.enable(id::MORE, self.state.shown < MAX_BANDS);
+        self.enable(id::LESS, self.state.shown > MIN_BANDS);
+    }
+
+    /// Shows the values of the current speaker.
+    fn fill_speaker(&self) {
+        let s = self.state.speaker();
+        self.set(id::PREAMP, &num::text(s.preamp));
+        self.slide(id::PREAMP_SLIDER, (s.preamp * PER_DB).round() as i32);
+        self.set(id::DELAY, &num::text(s.delay));
+        self.set(id::DELAY_UNIT, self.texts.get(if s.delay_in_samples { 71 } else { 70 }));
+        self.show(id::GEQ_OFF, !s.graphic_eq);
+        self.show(id::GEQ_ON, s.graphic_eq);
+        self.enable(id::ALL_Q, !s.graphic_eq);
+        for i in 0..self.state.shown { self.fill_band(i); }
+    }
+
+    fn fill_band(&self, i: usize) {
+        let s = self.state.speaker();
+        let b = &s.bands[i];
+        self.set(band(i, id::FREQ), &num::text(b.freq));
+        self.set(band(i, id::GAIN), &num::text(b.gain));
+        self.set(band(i, id::Q), &num::text(b.q));
+        self.slide(band(i, id::SLIDER), -(b.gain * PER_DB).round() as i32);
+        if let Some(h) = self.item(band(i, id::FILTER)) {
+            let new = self.pictures.get(if b.disabled { "filteroff" } else { FILTERS[b.filter as usize] });
+            if win::send(h, BM_GETIMAGE, 0, 0) != new { win::send(h, BM_SETIMAGE, 0, new); }
+        }
+        let gain = self.state.has_gain(i);
+        self.enable(band(i, id::FREQ), !b.disabled);
+        self.enable(band(i, id::GAIN), gain);
+        self.enable(band(i, id::SLIDER), gain);
+        self.enable(band(i, id::Q), !b.disabled && !s.graphic_eq && b.filter.spec().2);
+        self.enable(band(i, id::FILTER), !s.graphic_eq);
+    }
+
+    fn fill_switches(&mut self) {
+        let (on, muted) = (self.state.on, self.state.muted);
+        self.show(id::SWITCH_ON, on);
+        self.show(id::SWITCH_OFF, !on);
+        self.show(id::SPEAKER_ON, !muted);
+        self.show(id::SPEAKER_OFF, muted);
+        for (control, on) in [(id::EFFECTS, self.state.has_effects()), (id::COMMANDS, self.state.has_commands())] {
+            self.show(control, !on);
+            self.show(control + 1, on);
+        }
+        self.update_tray();
+    }
+
+    fn fill_volume(&self) {
+        let (volume, muted) = self.volume.unwrap_or((0, false));
+        self.show(id::MAIN_SPEAKER, !muted);
+        self.show(id::MAIN_MUTED, muted);
+        self.enable(id::VOLUME, self.volume.is_some());
+        if !self.dragging { self.slide(id::VOLUME, volume as i32); }
+        self.set(id::VOLUME_LABEL, &format!("{volume}%"));
+        self.set(id::MUTED_LABEL, if muted { self.texts.get(580) } else { "" });
+    }
+
+    /// The message takes the place of the explanation at the top.
+    fn fill_message(&self) {
+        let text = if self.state.blocked {
+            Some(self.texts.own("Peace is running. Close it first: both programs write the same files.", "Запущен Peace. Сначала закройте его: обе программы пишут одни и те же файлы.").to_string())
+        } else {
+            self.state.write_error().or_else(|| self.problem.clone())
+        };
+        self.set(id::ERROR, text.as_deref().unwrap_or(""));
+        self.show(id::ERROR, text.is_some());
+        self.show(id::EXPLANATION, text.is_none());
+    }
+
+    fn fill_title(&self) {
+        let title = match self.state.title() {
+            _ if self.small => SHORT.to_string(),
+            t if t.is_empty() => TITLE.to_string(),
+            t => format!("{TITLE} - {t} - {} {}", self.texts.get(3402), self.state.speaker().name),
+        };
+        win::set_text(self.hwnd, &title);
+        if self.tray.is_some() { self.notify_icon(NIM_MODIFY); }
+    }
+
+    /// Shows lines in a list and leaves those alone that did not change.
+    fn fill_list(&self, control: u16, lines: Vec<String>) {
+        let Some(h) = self.item(control) else { return };
+        let (reset, add) = if control == id::DEVICES { (CB_RESETCONTENT, CB_ADDSTRING) } else { (LB_RESETCONTENT, LB_ADDSTRING) };
+        let mut lists = self.lists.borrow_mut();
+        let old = lists.entry(control).or_default();
+        if *old == lines { return; }
+        if old.len() == lines.len() && control != id::DEVICES {
+            for (i, (_, new)) in old.iter().zip(&lines).enumerate().filter(|(_, (old, new))| old != new) {
+                let chosen = win::send(h, LB_GETSEL, i, 0) > 0;
+                win::send(h, LB_DELETESTRING, i, 0);
+                win::send_text(h, LB_INSERTSTRING, i, new);
+                if chosen && control == id::SPEAKERS { win::send(h, LB_SETSEL, 1, i as isize); }
+            }
+        } else {
+            win::send(h, WM_SETREDRAW, 0, 0);
+            win::send(h, reset, 0, 0);
+            for l in &lines { win::send_text(h, add, 0, l); }
+            win::send(h, WM_SETREDRAW, 1, 0);
+            // SAFETY: plain window call.
+            unsafe { let _ = InvalidateRect(Some(h), None, true); }
+        }
+        *old = lines;
+    }
+
+    pub fn fill_presets(&self) {
+        self.fill_list(id::PRESETS, self.state.presets.clone());
+        self.select_preset();
+    }
+
+    fn select_preset(&self) {
+        let Some(h) = self.item(id::PRESETS) else { return };
+        let index = self.state.presets.iter().position(|p| *p == self.state.selected);
+        win::send(h, LB_SETCURSEL, index.unwrap_or(usize::MAX), 0);
+        if let Some(i) = index { win::send(h, LB_SETTOPINDEX, i.saturating_sub(4), 0); }
+    }
+
+    fn fill_speakers(&self) {
+        self.fill_speaker_lines();
+        let Some(h) = self.item(id::SPEAKERS) else { return };
+        win::send(h, LB_SETSEL, 0, -1);
+        win::send(h, LB_SETSEL, 1, self.state.speaker as isize);
+    }
+
+    /// The star in front of a speaker comes and goes with its values.
+    fn fill_speaker_lines(&self) {
+        self.fill_list(id::SPEAKERS, (0..self.state.config.speakers.len()).map(|i| self.speaker_line(i)).collect());
+    }
+
+    fn speaker_line(&self, i: usize) -> String {
+        let s = &self.state.config.speakers[i];
+        let off = if s.off { format!(" {} - ", self.texts.get(155)) } else { String::new() };
+        format!("{off}{}{}", if s.equalized(self.state.shown) { "*" } else { "" }, s.name)
+    }
+
+    fn fill_devices(&self) {
+        let Some(h) = self.item(id::DEVICES) else { return };
+        let devices = self.audio.devices.lock().unwrap().clone();
+        let c = &self.state.config;
+        let device = c.device.trim();
+        let mut lines: Vec<String> = [self.texts.get(195)].into_iter().chain(devices.iter().map(|d| d.name.as_str())).map(String::from).collect();
+        let mut index = devices.iter().position(|d| !c.device_guid.is_empty() && d.guid == c.device_guid)
+            .or_else(|| devices.iter().position(|d| !device.is_empty() && d.name == device)).map_or(0, |i| i + 1);
+        // A device that is not there any more stays in the list.
+        if index == 0 && !device.is_empty() {
+            lines.push(device.into());
+            index = devices.len() + 1;
+        }
+        self.fill_list(id::DEVICES, lines);
+        win::send(h, CB_SETCURSEL, index, 0);
+    }
+
+    fn curve(&self) -> (String, Curve) {
+        const POINTS: usize = 500;
+        const RATE: f64 = 48000.0;
+        let s = self.state.speaker();
+        let places: Vec<f64> = (0..POINTS).map(|i| graph::frequency(i, POINTS)).collect();
+        let note = if self.state.on { String::new() } else { self.texts.get(3403).into() };
+        (format!("{} - {} {}", self.texts.get(3400), self.texts.get(3402), s.name), Curve { gains: dsp::response(s, &places, RATE), limit: 15.0, note })
+    }
+
+    fn update_graph(&self) {
+        if self.graph.is_invalid() { return; }
+        let (title, curve) = self.curve();
+        graph::update(self.graph, &title, curve);
+    }
+
+    /// After every change of a value.
+    fn changed(&mut self) {
+        self.fill_message();
+        self.fill_title();
+        self.fill_speaker_lines();
+        self.update_graph();
+        self.save_later();
+    }
+
+    fn save_later(&self) {
+        // SAFETY: a timer of this window.
+        unsafe { SetTimer(Some(self.hwnd), SAVE_TIMER, SAVE_AFTER, None); }
+    }
+
+    /// A configuration was chosen, or another speaker.
+    fn reload(&mut self) {
+        if self.item(id::FREQ).is_none() && self.bands_built() != self.state.shown { return self.rebuild_and_graph(); }
+        self.fill();
+        self.update_graph();
+    }
+
+    fn rebuild_and_graph(&mut self) {
+        if self.small { self.fill(); } else { self.rebuild(); }
+        self.update_graph();
+    }
+
+    fn bands_built(&self) -> usize {
+        if self.small { return self.state.shown; }
+        (0..MAX_BANDS).take_while(|i| self.items.contains_key(&band(*i, id::FREQ))).count()
+    }
+
+    pub fn select_band(&mut self, i: Option<usize>) {
+        self.selected_band = i.filter(|i| *i < self.state.shown);
+        self.enable(id::BAND_LEFT, self.selected_band.is_some_and(|i| i > 0));
+        self.enable(id::BAND_RIGHT, self.selected_band.is_some_and(|i| i + 1 < self.state.shown));
+    }
+
+    // ------------------------------------------------------------ messages
+
+    fn message(&mut self, msg: u32, w: usize, l: isize) -> Option<isize> {
+        match msg {
+            WM_COMMAND => self.command(w as u16, (w >> 16) as u16),
+            WM_HSCROLL | WM_VSCROLL => {
+                // SAFETY: a control of this window.
+                let id = unsafe { GetDlgCtrlID(HWND(l as _)) } as u16;
+                self.scrolled(id, w as u16 as u32);
+            }
+            WM_NOTIFY => return self.notify(l),
+            RIGHT_CLICK => self.right_click(w as u16),
+            WHEEL => self.wheel(w as u16, l),
+            WM_TIMER if w == SAVE_TIMER => {
+                // SAFETY: a timer of this window.
+                unsafe { let _ = KillTimer(Some(self.hwnd), SAVE_TIMER); }
+                self.state.save_current();
+            }
+            WM_TIMER if w == MEASURE_TIMER => self.measure_step(),
+            WM_ACTIVATE if w as u16 != 0 => {
+                self.check_original();
+                return None;
+            }
+            WM_SIZE | WM_SHOWWINDOW => {
+                if msg == WM_SHOWWINDOW { self.watch_visible(w != 0); } else { self.watch_visible(w as u32 != SIZE_MINIMIZED); }
+                return None;
+            }
+            audio::VOLUME => {
+                self.volume = (w != usize::MAX).then_some((w as u32, l != 0));
+                self.fill_volume();
+            }
+            audio::DEVICES => if w == 0 { self.audio.tell(Command::DefaultDevice) } else { self.fill_devices() },
+            audio::CLIP => self.clip(w != 0),
+            audio::TASKBAR => if let Some(t) = &self.taskbar { unsafe { let _ = t.SetProgressValue(self.hwnd, w as u64, 100); } },
+            WRITTEN => self.fill_message(),
+            form::CHOSEN => self.choose_filter(w),
+            graph::CLOSED => self.graph = HWND::default(),
+            TRAY => self.tray_message(l as u32),
+            SHOW => self.reveal(),
+            WM_QUERYENDSESSION => {
+                self.finish_edit();
+                self.state.save_current();
+                return Some(1);
+            }
+            WM_CLOSE => if self.esc_to_tray { self.hide() } else { self.close() },
+            // Children repaint themselves when the theme or the colours change.
+            WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
+                for (_, h) in &self.controls { win::send(*h, msg, w, l); }
+                return None;
+            }
+            _ => return None,
+        }
+        Some(0)
+    }
+
+    /// Looks whether Peace was started or closed since the last time.
+    fn check_original(&mut self) {
+        if !self.state.check_original() { return; }
+        if !self.state.blocked {
+            // What Peace saved last counts, not what this window still shows.
+            self.state.reload();
+            self.rebuild_and_graph();
+        }
+        self.fill_message();
+    }
+
+    /// Keys that work everywhere in the window; `true` when used.
+    pub fn key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let control = win::pressed(VK_CONTROL);
+        match key {
+            VK_S if control => self.click(id::SAVE),
+            VK_T if control => self.click(id::SPEAKER_TOGGLE),
+            VK_OEM_PLUS | VK_ADD if control => self.click(id::MORE),
+            VK_OEM_MINUS | VK_SUBTRACT if control => self.click(id::LESS),
+            VK_ESCAPE if self.esc_to_tray => self.hide(),
+            VK_ESCAPE => {
+                // Takes back what was typed.
+                if let Some((id, text)) = self.editing.clone() { self.set(id, &text); }
+            }
+            VK_RETURN if self.editing.is_some() => {
+                self.finish_edit();
+                if let Some(h) = self.editing.as_ref().and_then(|e| self.item(e.0)) { win::send(h, EM_SETSEL, 0, -1); }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn command(&mut self, control: u16, code: u16) {
+        const EDIT_FOCUS: u16 = EN_SETFOCUS as u16;
+        const EDIT_LEFT: u16 = EN_KILLFOCUS as u16;
+        let editable = matches!(control, id::PREAMP | id::ALL_GAIN | id::ALL_Q | id::DELAY) || matches!(band_of(control), Some((_, id::FREQ | id::GAIN | id::Q)));
+        match (control, code as u32) {
+            _ if editable => match code {
+                EDIT_FOCUS => {
+                    if let Some(h) = self.item(control) { self.editing = Some((control, win::text(h))); }
+                    if let Some((i, _)) = band_of(control) { self.select_band(Some(i)); }
+                }
+                EDIT_LEFT => {
+                    self.finish_edit();
+                    self.editing = None;
+                }
+                _ => {}
+            },
+            (id::PRESETS, LBN_SELCHANGE) => self.choose_preset(),
+            (id::SPEAKERS, LBN_SELCHANGE) => self.choose_speaker(),
+            (id::DEVICES, CBN_SELCHANGE) => self.choose_device(),
+            (id::PRESETS | id::SPEAKERS | id::DEVICES, _) => {}
+            // Clicks on buttons and pictures, also the second of a double click on a picture.
+            (_, BN_CLICKED | STN_DBLCLK) => self.click(control),
+            _ => {}
+        }
+    }
+
+    /// Takes over what was typed in the field with the cursor, which may stay there.
+    pub fn finish_edit(&mut self) {
+        let Some((control, before)) = self.editing.clone() else { return };
+        let Some(h) = self.item(control) else { return };
+        let typed = win::text(h);
+        if typed == before { return; }
+        self.apply_edit(control, h, &before, &typed);
+        self.editing = Some((control, win::text(h)));
+    }
+
+    fn apply_edit(&mut self, control: u16, h: HWND, before: &str, typed: &str) {
+        if !typed.contains(|c: char| c.is_ascii_digit()) {
+            win::set_text(h, before);
+            return;
+        }
+        let v = num::parse(&typed.trim().replace(',', "."));
+        let (shown, limits) = (self.state.shown, self.state.limits);
+        match control {
+            id::PREAMP => self.state.set_preamp(v, false),
+            id::DELAY => {
+                self.state.current().delay = v.max(0.0);
+                self.state.edited();
+            }
+            id::ALL_GAIN => {
+                for b in &mut self.state.current().bands[..shown] { b.gain = v.clamp(-limits.gain, limits.gain); }
+                self.state.edited();
+                win::set_text(h, "");
+            }
+            id::ALL_Q => {
+                for b in &mut self.state.current().bands[..shown] { b.q = edit::quality(b.filter, v); }
+                self.state.edited();
+                win::set_text(h, "");
+            }
+            _ => if let Some((i, part)) = band_of(control) {
+                if part == id::GAIN {
+                    self.state.set_gain(i, v, false);
+                } else {
+                    let b = &mut self.state.current().bands[i];
+                    if part == id::FREQ { b.freq = v.clamp(0.0, limits.max_freq) } else { b.q = edit::quality(b.filter, v) }
+                    self.state.edited();
+                }
+                self.fill_band(i);
+                return self.changed();
+            },
+        }
+        self.fill_speaker();
+        self.changed();
+    }
+
+    fn scrolled(&mut self, control: u16, code: u32) {
+        match control {
+            id::VOLUME => {
+                self.dragging = code == TB_THUMBTRACK;
+                let v = self.position(id::VOLUME);
+                self.audio.tell(Command::Volume(v as f32 / 100.0));
+                self.set(id::VOLUME_LABEL, &format!("{v}%"));
+            }
+            id::PREAMP_SLIDER => {
+                self.state.set_preamp(self.position(control) as f64 / PER_DB, true);
+                let preamp = self.state.speaker().preamp;
+                self.set(id::PREAMP, &num::text(preamp));
+                if code != TB_THUMBTRACK { self.slide(control, (preamp * PER_DB).round() as i32); }
+                self.changed();
+            }
+            _ => if let Some((i, id::SLIDER)) = band_of(control) {
+                self.state.set_gain(i, -self.position(control) as f64 / PER_DB, true);
+                let gain = self.state.speaker().bands[i].gain;
+                self.set(band(i, id::GAIN), &num::text(gain));
+                if code != TB_THUMBTRACK { self.slide(control, -(gain * PER_DB).round() as i32); }
+                self.select_band(Some(i));
+                self.changed();
+            },
+        }
+    }
+
+    fn wheel(&mut self, control: u16, delta: isize) {
+        let step = self.wheel * delta as f64 / WHEEL_DELTA as f64;
+        if control == id::PREAMP_SLIDER {
+            self.state.set_preamp(self.state.speaker().preamp + step, true);
+            self.fill_speaker();
+        } else if let Some((i, id::SLIDER)) = band_of(control) {
+            if !self.state.has_gain(i) { return; }
+            self.state.set_gain(i, self.state.speaker().bands[i].gain + step, true);
+            self.fill_band(i);
+            self.select_band(Some(i));
+        } else { return }
+        self.changed();
+    }
+
+    /// Right click: a slider goes to 0 dB, a filter is switched off or on.
+    fn right_click(&mut self, control: u16) {
+        match band_of(control) {
+            Some((i, id::SLIDER)) if self.state.has_gain(i) => {
+                self.state.set_gain(i, 0.0, false);
+                self.after_band(i);
+            }
+            Some((i, id::FILTER)) => {
+                let b = &mut self.state.current().bands[i];
+                b.disabled = !b.disabled;
+                self.state.edited();
+                self.after_band(i);
+            }
+            _ => {}
+        }
+    }
+
+    fn after_band(&mut self, i: usize) {
+        self.fill_band(i);
+        self.select_band(Some(i));
+        self.changed();
+    }
+
+    fn after_shape(&mut self) {
+        self.state.edited();
+        self.fill_speaker();
+        self.changed();
+    }
+
+    // ------------------------------------------------------------ buttons
+
+    pub fn click(&mut self, control: u16) {
+        self.finish_edit();
+        let (shown, limit) = (self.state.shown, self.state.limits.gain);
+        let (add, expand, compress) = self.shape;
+        match control {
+            id::SWITCH_ON | id::SWITCH_OFF => {
+                self.state.set_on(control == id::SWITCH_OFF);
+                self.fill_switches();
+                self.update_graph();
+            }
+            id::SPEAKER_ON | id::SPEAKER_OFF => {
+                self.state.set_muted(control == id::SPEAKER_ON);
+                self.fill_switches();
+            }
+            id::MAIN_SPEAKER | id::MAIN_MUTED => self.audio.tell(Command::Mute(control == id::MAIN_SPEAKER)),
+            id::FLATTEN => { self.state.current().flatten(shown); self.after_shape() }
+            id::UP => { self.state.current().add_gain(shown, add, limit); self.after_shape() }
+            id::DOWN => { self.state.current().add_gain(shown, -add, limit); self.after_shape() }
+            id::LEFT | id::RIGHT => { self.state.current().shift_gain(shown, control == id::LEFT); self.after_shape() }
+            id::EXPAND => { self.state.current().scale_gain(shown, expand, limit); self.after_shape() }
+            id::COMPRESS => { self.state.current().scale_gain(shown, compress, limit); self.after_shape() }
+            id::SET1..=id::SET4 => { self.state.current().set_frequencies(shown, (control - id::SET1) as usize); self.after_shape() }
+            id::GEQ_OFF | id::GEQ_ON => { self.state.current().graphic_eq = control == id::GEQ_OFF; self.after_shape() }
+            id::DELAY_UNIT => {
+                let s = self.state.current();
+                (s.delay, s.delay_in_samples) = (0.0, !s.delay_in_samples);
+                self.after_shape();
+            }
+            id::MORE | id::LESS => {
+                let new = if control == id::MORE { self.state.config.add_band(shown) } else { self.state.config.remove_band(shown, self.state.limits.default_q) };
+                if new == shown { return; }
+                self.state.shown = new;
+                self.state.edited();
+                self.rebuild_and_graph();
+                self.save_later();
+            }
+            id::BAND_LEFT | id::BAND_RIGHT => {
+                let Some(i) = self.selected_band else { return };
+                let to = if control == id::BAND_LEFT { i.checked_sub(1) } else { Some(i + 1).filter(|t| *t < shown) };
+                let Some(to) = to else { return };
+                self.state.config.swap_bands(i, to);
+                self.after_shape();
+                self.select_band(Some(to));
+            }
+            id::SPEAKER_TOGGLE => {
+                for i in self.chosen_speakers() { let s = &mut self.state.config.speakers[i]; s.off = !s.off; }
+                self.state.edited();
+                self.fill_speakers();
+                self.changed();
+            }
+            id::SPEAKER_ADD | id::SPEAKER_CHANGE => self.speaker_dialog(control == id::SPEAKER_ADD),
+            id::SPEAKER_REMOVE => self.remove_speaker(),
+            id::SPEAKER_COPY => {
+                self.state.copied = Some(self.state.speaker().clone());
+                self.enable(id::SPEAKER_PASTE, true);
+            }
+            id::SPEAKER_PASTE => if let Some(from) = self.state.copied.clone() {
+                self.state.current().paste(&from);
+                self.after_shape();
+            },
+            id::GRAPH => self.toggle_graph(),
+            id::SAVE => self.save_dialog(),
+            id::RENAME => self.rename_dialog(),
+            id::DELETE => self.delete(),
+            id::IMPORT => self.import(),
+            id::CONFIGURATOR => self.configurator(),
+            id::ANTICLIP | id::ANTICLIP_LABEL => {
+                self.anticlip = !self.anticlip;
+                if let Some(h) = self.item(id::ANTICLIP) { win::send(h, BM_SETCHECK, self.anticlip as usize, 0); }
+                if self.state.allowed() { self.state.store.set("Anticlipping", if self.anticlip { "1" } else { "0" }); }
+                self.watch();
+            }
+            id::TASKBAR | id::TASKBAR_LABEL => self.toggle_taskbar(),
+            id::WIDE_LIST => {
+                self.wide_list = !self.wide_list;
+                if self.state.allowed() { self.state.store.set("Large Configurations List", if self.wide_list { "1" } else { "0" }); }
+                self.rebuild();
+            }
+            id::SMALL => { self.small = !self.small; self.rebuild() }
+            id::TRAY => self.hide(),
+            id::DONE => self.close(),
+            id::HELP => self.open(HOME),
+            id::DONATE | id::PAYPAL => self.open(PEACE),
+            _ => if let Some((i, id::FILTER)) = band_of(control) {
+                if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
+            } else if matches!(control, id::EFFECTS | id::EFFECTS_ON | id::COMMANDS | id::COMMANDS_ON | id::TEST | id::AUTOEQ | id::HOTKEY | id::SHORTCUT | id::EXPORT | id::SETTINGS | id::AUTOMATION | id::MIDI | id::PREDEFINED | id::DETACH) {
+                self.not_ported(control);
+            },
+        }
+    }
+
+    fn not_ported(&mut self, control: u16) {
+        let more = match control {
+            id::AUTOEQ => self.texts.own("Download the ParametricEQ.txt of your headphones from the AutoEq project and open it with Import.", "Скачайте ParametricEQ.txt своих наушников из проекта AutoEq и откройте его кнопкой «Импорт»."),
+            id::EFFECTS | id::EFFECTS_ON | id::COMMANDS | id::COMMANDS_ON => self.texts.own("What is stored in your configurations still works.", "То, что уже сохранено в ваших конфигурациях, продолжает работать."),
+            _ => "",
+        };
+        let text = self.texts.own("This part of Peace has not been ported yet.", "Эта часть Peace ещё не перенесена.");
+        self.tell(&format!("{text}\n\n{more}"));
+    }
+
+    fn chosen_speakers(&self) -> Vec<usize> {
+        let Some(h) = self.item(id::SPEAKERS) else { return vec![self.state.speaker] };
+        (0..self.state.config.speakers.len()).filter(|i| win::send(h, LB_GETSEL, *i, 0) > 0).collect()
+    }
+
+    fn choose_speaker(&mut self) {
+        self.finish_edit();
+        self.state.speaker = self.chosen_speakers().first().copied().unwrap_or(0);
+        if self.chosen_speakers().is_empty() { self.fill_speakers(); }
+        self.fill_speaker();
+        self.fill_title();
+        self.select_band(None);
+        self.update_graph();
+    }
+
+    fn choose_preset(&mut self) {
+        self.finish_edit();
+        let Some(h) = self.item(id::PRESETS) else { return };
+        let index = win::send(h, LB_GETCURSEL, 0, 0);
+        let Some(name) = usize::try_from(index).ok().and_then(|i| self.state.presets.get(i)).cloned() else { return };
+        let ask = self.confirm == 1 || self.confirm == 2 && self.state.changed;
+        if ask && !self.ask(&self.texts.with(410, &name)) { return self.select_preset(); }
+        self.activate(&name);
+    }
+
+    fn activate(&mut self, name: &str) {
+        let bands = self.state.shown;
+        match self.state.activate(name) {
+            Ok(()) => {
+                // SAFETY: a timer of this window; the file was just written.
+                unsafe { let _ = KillTimer(Some(self.hwnd), SAVE_TIMER); }
+                self.problem = None;
+                self.selected_band = None;
+                if self.state.shown != bands { self.rebuild_and_graph(); } else { self.reload(); }
+            }
+            Err(e) => {
+                self.problem = Some(format!("{name}: {e}"));
+                self.fill_message();
+                self.select_preset();
+            }
+        }
+    }
+
+    fn choose_device(&mut self) {
+        let Some(h) = self.item(id::DEVICES) else { return };
+        let index = win::send(h, CB_GETCURSEL, 0, 0);
+        let devices = self.audio.devices.lock().unwrap().clone();
+        let c = &mut self.state.config;
+        match usize::try_from(index - 1).ok().map(|i| devices.get(i)) {
+            None => (c.device, c.device_guid) = Default::default(),
+            Some(Some(d)) => (c.device, c.device_guid) = (d.name.clone(), d.guid.clone()),
+            Some(None) => return,
+        }
+        self.state.edited();
+        self.changed();
+    }
+
+    fn filter_popup(&mut self, i: usize) {
+        let mut choices: Vec<(isize, String)> = FILTERS.iter().enumerate().map(|(n, name)| (self.pictures.get(name), self.texts.get(3200 + n as u16).to_string())).collect();
+        choices.push((self.pictures.get("filteroff"), self.texts.get(3199).into()));
+        let Some(button) = self.item(band(i, id::FILTER)) else { return };
+        let r = win::window_rect(button);
+        self.popup_band = i;
+        let popup = form::filters(self.hwnd, POINT { x: r.left, y: r.bottom }, r.right - r.left, &self.fonts, &choices);
+        let current = form::item(popup, 100 + self.state.speaker().bands[i].filter as u16);
+        // SAFETY: plain window calls.
+        unsafe {
+            let _ = ShowWindow(popup, SW_SHOW);
+            let _ = SetFocus(Some(current));
+        }
+    }
+
+    fn choose_filter(&mut self, choice: usize) {
+        self.choose_filter_of(self.popup_band, choice);
+    }
+
+    pub fn choose_filter_of(&mut self, i: usize, choice: usize) {
+        let b = &mut self.state.current().bands[i];
+        if choice < Filter::ALL.len() { b.set_filter(Filter::ALL[choice]) } else { b.disabled = true }
+        self.state.edited();
+        self.after_band(i);
+    }
+
+    fn toggle_graph(&mut self) {
+        if !self.graph.is_invalid() { return win::post(self.graph, WM_CLOSE, 0, 0); }
+        let (title, curve) = self.curve();
+        self.graph = graph::open(self.hwnd, &title, &self.fonts, self.icon.0, curve);
+    }
+
+    fn configurator(&mut self) {
+        let program = store::install_path().map(|p| ["DeviceSelector.exe", "Configurator.exe"].map(|n| p.join(n))).into_iter().flatten().find(|p| p.exists());
+        let Some(program) = program else { return self.tell(self.texts.get(193)) };
+        // SAFETY: the strings outlive the call.
+        unsafe { ShellExecuteW(Some(self.hwnd), None, &HSTRING::from(program.as_os_str()), None, &HSTRING::from(program.parent().unwrap_or(&program).as_os_str()), SW_SHOWNORMAL); }
+    }
+
+    fn open(&self, address: PCWSTR) {
+        if self.answers.is_some() { return; }
+        // SAFETY: the address is a constant.
+        unsafe { ShellExecuteW(Some(self.hwnd), None, address, None, None, SW_SHOWNORMAL); }
+    }
+
+    // ------------------------------------------------------------ questions
+
+    /// Volume changes that arrive during a dialog are lost, so ask for them again.
+    fn dialog_done(&self) {
+        self.audio.tell(Command::DefaultDevice);
+    }
+
+    fn message_box(&mut self, text: &str, style: MESSAGEBOX_STYLE) -> bool {
+        if let Some(a) = &mut self.answers { return !a.is_empty() && a.remove(0) == "yes"; }
+        // SAFETY: the strings outlive the call.
+        let answer = unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(text), w!("Peace-rs"), style) };
+        self.dialog_done();
+        answer == IDYES || answer == IDOK
+    }
+
+    fn ask(&mut self, text: &str) -> bool {
+        self.message_box(text, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2)
+    }
+
+    fn tell(&mut self, text: &str) {
+        self.message_box(text, MB_OK | MB_ICONINFORMATION);
+    }
+
+    /// Asks for one line of text.
+    fn ask_line(&mut self, title: &str, label: &str, text: &str) -> Option<String> {
+        if let Some(a) = &mut self.answers { return (!a.is_empty()).then(|| a.remove(0)); }
+        let mut answer = String::new();
+        let mut act = |h: HWND, control: u16, _| { if control == form::OK { answer = win::text(form::item(h, 100)); } control == form::OK };
+        let mut f = Form::new(&self.fonts, title, (420, 100), &mut act);
+        f.label(0, 15, 15, 390, label);
+        f.edit(100, 15, 35, 390, text);
+        f.button(form::OK, 220, 65, "OK");
+        f.button(form::CANCEL, 317, 65, self.texts.get(2360));
+        let done = f.show(self.hwnd);
+        self.dialog_done();
+        done.then_some(answer)
+    }
+
+    fn save_dialog(&mut self) {
+        let old = self.state.selected.clone();
+        if self.answers.is_some() {
+            if let Some(name) = self.ask_line("", "", &old) { self.save_as(&name); }
+            return;
+        }
+        let t = |n| self.texts.get(n);
+        let c = &self.state.config;
+        let mut answer = [String::new(), String::new(), String::new(), String::new()];
+        let mut act = |h: HWND, control: u16, _| {
+            if control == form::OK { for (i, a) in answer.iter_mut().enumerate() { *a = win::text(form::item(h, 100 + i as u16)); } }
+            control == form::OK
+        };
+        let x = 23 + [210, 218, 208].map(|n| self.fonts.width(t(n), Font::Normal)).into_iter().max().unwrap_or(0).clamp(110, 250);
+        let mut f = Form::new(&self.fonts, t(222), (530, 300), &mut act);
+        f.label(0, 15, 15, 0, t(210));
+        f.edit(100, x, 12, 515 - x, &old);
+        f.label(0, 15, 42, 0, t(218));
+        f.edit(101, x, 38, 100, &c.id);
+        f.label(0, 15, 69, 0, t(213));
+        f.lines(102, (15, 89, 500, 135), &c.description.replace('|', "\r\n"));
+        f.label(0, 15, 235, 0, t(208));
+        f.edit(103, x, 232, 515 - x, &c.web_page);
+        f.button(form::OK, 15, 265, t(220));
+        f.button(form::CANCEL, 113, 265, t(2360));
+        let done = f.show(self.hwnd);
+        self.dialog_done();
+        if !done { return; }
+        let [name, number, description, page] = answer;
+        let c = &mut self.state.config;
+        (c.id, c.description, c.web_page) = (number.trim().into(), description.trim().replace("\r\n", "|"), page.trim().into());
+        self.save_as(&name);
+    }
+
+    fn save_as(&mut self, name: &str) {
+        let name = name.trim();
+        if !State::can_save(name) { return self.tell(self.texts.own("This name cannot be used for a file.", "Такое имя нельзя использовать для файла.")); }
+        if !self.state.allowed() { return self.fill_message(); }
+        if self.state.exists(name) && !self.ask(&self.texts.with(224, name)) { return; }
+        let result = self.state.save_as(name);
+        self.after_file(name, result);
+    }
+
+    fn after_file(&mut self, name: &str, result: std::io::Result<()>) {
+        self.problem = result.err().map(|e| format!("{name}: {e}"));
+        self.fill_presets();
+        self.fill_message();
+        self.fill_title();
+    }
+
+    fn rename_dialog(&mut self) {
+        let old = self.state.selected.clone();
+        if old.is_empty() || !self.state.presets.contains(&old) { return self.tell(self.texts.get(244)); }
+        if !self.state.allowed() { return self.fill_message(); }
+        let Some(new) = self.ask_line(self.texts.get(240), &self.texts.with(242, &old), &old) else { return };
+        let new = new.trim();
+        if new == old { return; }
+        if !State::can_save(new) { return self.tell(self.texts.own("This name cannot be used for a file.", "Такое имя нельзя использовать для файла.")); }
+        let result = self.state.rename(&old, new);
+        self.after_file(new, result);
+    }
+
+    /// Deleted configurations go to the recycle bin.
+    fn delete(&mut self) {
+        let name = self.state.selected.clone();
+        if name.is_empty() || !self.state.presets.contains(&name) { return self.tell(self.texts.get(264)); }
+        if !self.state.allowed() { return self.fill_message(); }
+        if !self.ask(&self.texts.with(262, &name)) { return; }
+        let result = store::recycle(&self.state.store.path(&name));
+        self.state.presets = self.state.store.presets();
+        if result.is_ok() {
+            self.state.selected.clear();
+            self.state.changed = false;
+            self.state.save_current();
+        }
+        self.after_file(&name, result);
+    }
+
+    fn import(&mut self) {
+        let path = if let Some(a) = &mut self.answers { (!a.is_empty()).then(|| PathBuf::from(a.remove(0))) } else { self.choose_file() };
+        let Some(path) = path else { return };
+        let text = std::fs::read(&path).map(|b| peace_core::ini::decode(&b)).unwrap_or_default();
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("peace")) {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            if !self.state.allowed() { return self.fill_message(); }
+            if !State::can_save(&name) || self.state.exists(&name) && !self.ask(&self.texts.with(224, &name)) { return; }
+            let target = self.state.store.path(&name);
+            if path != target {
+                if let Err(e) = std::fs::copy(&path, &target) { return self.after_file(&name, Err(e)); }
+            }
+            self.state.presets = self.state.store.presets();
+            return self.activate(&name);
+        }
+        if !self.state.import(&text) {
+            return self.tell(self.texts.own("No filters were found in this file.", "В этом файле не нашлось фильтров."));
+        }
+        self.rebuild_and_graph();
+        self.save_later();
+    }
+
+    fn choose_file(&mut self) -> Option<PathBuf> {
+        let mut file = [0u16; 1024];
+        let mut o = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32, hwndOwner: self.hwnd, lpstrFile: PWSTR(file.as_mut_ptr()), nMaxFile: file.len() as u32,
+            lpstrFilter: w!("Equalizer APO, AutoEq, REW, Peace (*.txt, *.peace)\0*.txt;*.peace\0*.*\0*.*\0"), Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, ..Default::default()
+        };
+        // SAFETY: the buffers outlive the call.
+        let chosen = unsafe { GetOpenFileNameW(&mut o) }.as_bool();
+        self.dialog_done();
+        let length = file.iter().position(|c| *c == 0).unwrap_or(0);
+        chosen.then(|| PathBuf::from(String::from_utf16_lossy(&file[..length])))
+    }
+
+    fn remove_speaker(&mut self) {
+        if self.state.config.speakers.len() <= 1 { return self.tell(self.texts.get(2312)); }
+        let text = format!("{} {} {}", self.texts.get(2310), self.state.speaker().name, self.texts.get(2311));
+        if !self.ask(&text) { return; }
+        self.state.config.speakers.remove(self.state.speaker);
+        self.state.speaker = 0;
+        self.state.edited();
+        self.reload();
+        self.save_later();
+    }
+
+    fn speaker_dialog(&mut self, add: bool) {
+        const NAME: u16 = 100;
+        const ALL: u16 = 101;
+        const SOME: u16 = 102;
+        const COPY: u16 = 103;
+        const RULE: u16 = 104;
+        const FIRST: u16 = 110;
+        let (name, targets) = if add { (String::new(), "all".to_string()) } else { (self.state.speaker().name.clone(), self.state.speaker().targets.clone()) };
+        let answer = if let Some(a) = &mut self.answers {
+            if a.len() < 2 { return; }
+            Some((a.remove(0), a.remove(0)))
+        } else {
+            let t = |n| self.texts.get(n);
+            let mut result = (String::new(), String::new());
+            let mode = std::cell::Cell::new(if targets.contains('=') { COPY } else if targets.is_empty() || targets.split(' ').any(|w| w == "all") { ALL } else { SOME });
+            let chosen: Vec<&str> = targets.split(' ').collect();
+            let mut act = |h: HWND, control: u16, code: u16| {
+                match control {
+                    0 => for (i, part) in EFFECT_PARTS.iter().enumerate() { form::set_checked(h, FIRST + i as u16, mode.get() == SOME && chosen.contains(part)); },
+                    ALL | SOME | COPY if code == 0 => mode.set(control),
+                    form::OK => {
+                        result.0 = win::text(form::item(h, NAME)).trim().to_string();
+                        let parts: Vec<&str> = EFFECT_PARTS.iter().enumerate().filter(|(i, _)| form::checked(h, FIRST + *i as u16)).map(|p| *p.1).collect();
+                        let rule: String = win::text(form::item(h, RULE)).split_whitespace().collect();
+                        let rule_ok = rule.split_once('=').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty());
+                        result.1 = if mode.get() == SOME && !parts.is_empty() { parts.join(" ") } else if mode.get() == COPY && rule_ok { rule } else { "all".into() };
+                        return !result.0.is_empty();
+                    }
+                    _ => return false,
+                }
+                for c in [ALL, SOME, COPY] { form::set_checked(h, c, mode.get() == c); }
+                for i in 0..9 { win::enable(form::item(h, FIRST + i), mode.get() == SOME); }
+                win::enable(form::item(h, RULE), mode.get() == COPY);
+                false
+            };
+            let mut f = Form::new(&self.fonts, t(2300), (450, 320), &mut act);
+            f.label(0, 10, 13, 0, t(2330));
+            f.edit(NAME, 110, 10, 330, &name);
+            f.label(0, 10, 42, 430, &self.texts.with(2340, if self.state.config.device.is_empty() { t(195) } else { &self.state.config.device }));
+            f.check(ALL, 10, 72, t(160));
+            f.check(SOME, 10, 97, t(170));
+            for (i, (text, column, row)) in [(161, 0, 0), (163, 1, 0), (162, 2, 0), (164, 1, 1), (167, 0, 2), (168, 2, 2), (165, 0, 3), (169, 1, 3), (166, 2, 3)].into_iter().enumerate() {
+                f.check(FIRST + i as u16, 30 + column * 140, 122 + row * 25, t(text));
+            }
+            f.check(COPY, 10, 222, t(171));
+            f.edit(RULE, 30, 247, 400, if targets.contains('=') { &targets } else { "" });
+            f.button(form::OK, 10, 285, t(2350));
+            f.button(form::CANCEL, 108, 285, t(2360));
+            let done = f.show(self.hwnd);
+            self.dialog_done();
+            done.then_some(result)
+        };
+        let Some((name, targets)) = answer else { return };
+        if add { self.state.speaker = self.state.config.insert_speaker(self.state.speaker, name, targets); }
+        else { let s = self.state.current(); (s.name, s.targets) = (name, targets); }
+        self.state.edited();
+        self.reload();
+        self.save_later();
+    }
+
+    // ------------------------------------------------------------ sound
+
+    fn watch(&self) {
+        let seen = win::style(self.hwnd) & (WS_VISIBLE.0 | WS_MINIMIZE.0) == WS_VISIBLE.0;
+        self.watch_visible(seen);
+    }
+
+    /// The level is only read while somebody can see it or needs it.
+    fn watch_visible(&self, seen: bool) {
+        self.audio.tell(Command::Watch { bars: seen && !self.small, clip: self.anticlip && self.state.on, taskbar: self.taskbar.is_some() });
+    }
+
+    fn clip(&mut self, clipping: bool) {
+        self.show(id::PEAK, clipping);
+        self.show(id::NO_PEAK, !clipping);
+        if let Some(t) = &self.taskbar { unsafe { let _ = t.SetProgressState(self.hwnd, if clipping { TBPF_ERROR } else { TBPF_NORMAL }); } }
+        if clipping && self.anticlip && self.state.on && self.state.allowed() && self.state.speaker().targets == "all" {
+            self.state.set_preamp(self.state.speaker().preamp - self.clip_step, true);
+            self.fill_speaker();
+            self.changed();
+        }
+    }
+
+    fn toggle_taskbar(&mut self) {
+        // SAFETY: COM is used on this thread only.
+        unsafe {
+            if let Some(t) = self.taskbar.take() {
+                let _ = t.SetProgressState(self.hwnd, TBPF_NOPROGRESS);
+            } else {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                self.taskbar = CoCreateInstance(&TaskbarList, None, CLSCTX_ALL).ok();
+                if let Some(t) = &self.taskbar { let _ = t.SetProgressState(self.hwnd, TBPF_NORMAL); }
+            }
+        }
+        if let Some(h) = self.item(id::TASKBAR) { win::send(h, BM_SETCHECK, self.taskbar.is_some() as usize, 0); }
+        self.watch();
+    }
+
+    // ------------------------------------------------------------ tray and closing
+
+    fn notify_icon(&self, message: NOTIFY_ICON_MESSAGE) {
+        let mut d = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP, uCallbackMessage: TRAY, ..Default::default() };
+        if let Some(i) = &self.tray { d.hIcon = i.0; }
+        let text = format!("{SHORT} {}\r\n{}", env!("CARGO_PKG_VERSION"), self.state.title());
+        for (to, from) in d.szTip.iter_mut().take(127).zip(text.encode_utf16()) { *to = from; }
+        // SAFETY: the structure knows its size.
+        unsafe { let _ = Shell_NotifyIconW(message, &d); }
+    }
+
+    fn update_tray(&mut self) {
+        if self.tray.is_none() { return; }
+        self.tray = Some(self.tray_icon());
+        self.notify_icon(NIM_MODIFY);
+    }
+
+    fn tray_icon(&self) -> Icon {
+        let name = match (self.state.on, self.state.muted) { (true, false) => "red", (true, true) => "redmute", (false, false) => "off", (false, true) => "offmute" };
+        // SAFETY: plain call.
+        Icon::new(name, unsafe { GetSystemMetrics(SM_CXSMICON) })
+    }
+
+    fn hide(&mut self) {
+        self.finish_edit();
+        if self.answers.is_some() { return; }
+        if self.tray.is_none() {
+            self.tray = Some(self.tray_icon());
+            self.notify_icon(NIM_ADD);
+        }
+        // SAFETY: plain window calls.
+        unsafe {
+            if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_HIDE); }
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        self.watch_visible(false);
+    }
+
+    fn reveal(&mut self) {
+        // SAFETY: plain window calls.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+            if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_SHOWNA); }
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+        if self.tray.is_some() {
+            self.notify_icon(NIM_DELETE);
+            self.tray = None;
+        }
+        self.check_original();
+        self.watch();
+    }
+
+    fn tray_message(&mut self, event: u32) {
+        match event {
+            WM_LBUTTONUP => self.reveal(),
+            WM_RBUTTONUP => {
+                self.check_original();
+                self.tray_menu();
+            }
+            _ => {}
+        }
+    }
+
+    fn tray_menu(&mut self) {
+        const FIRST: usize = 1000;
+        let peace = |n| self.texts.with(n, SHORT);
+        // SAFETY: the menu is destroyed at the end, together with its submenu.
+        let choice = unsafe {
+            let (Ok(menu), Ok(presets)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
+            for (i, p) in self.state.presets.iter().enumerate() {
+                let _ = AppendMenuW(presets, if *p == self.state.selected { MF_CHECKED } else { MF_STRING }, FIRST + i, &HSTRING::from(p.replace('&', "&&")));
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, presets.0 as usize, &HSTRING::from(self.texts.get(2040)));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(menu, if self.state.muted { MF_CHECKED } else { MF_STRING }, 1, &HSTRING::from(self.texts.get(2020)));
+            let _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(peace(if self.state.on { 2011 } else { 2010 })));
+            let _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(self.texts.get(2036)));
+            let _ = AppendMenuW(menu, MF_STRING, 4, &HSTRING::from(self.texts.get(2038)));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(menu, MF_STRING, 5, &HSTRING::from(peace(2000)));
+            let _ = AppendMenuW(menu, MF_STRING, 6, &HSTRING::from(self.texts.get(2100)));
+            let p = win::cursor();
+            // Without this the menu stays when something else is clicked.
+            let _ = SetForegroundWindow(self.hwnd);
+            let choice = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, p.x, p.y, self.hwnd, None).0 as usize;
+            let _ = DestroyMenu(menu);
+            choice
+        };
+        match choice {
+            1 => self.click(if self.state.muted { id::SPEAKER_OFF } else { id::SPEAKER_ON }),
+            2 => self.click(if self.state.on { id::SWITCH_ON } else { id::SWITCH_OFF }),
+            // SAFETY: constant strings.
+            3 => unsafe { ShellExecuteW(None, None, w!("control.exe"), w!("mmsys.cpl,,0"), None, SW_SHOWNORMAL); },
+            4 => self.configurator(),
+            5 => self.reveal(),
+            6 => self.close(),
+            n if n >= FIRST => if let Some(name) = self.state.presets.get(n - FIRST).cloned() { self.activate(&name) },
+            _ => {}
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.finish_edit();
+        if self.state.unsaved { self.state.save_current(); }
+        if self.state.store.live && self.state.allowed() {
+            let r = win::window_rect(self.hwnd);
+            // A minimised window is far outside the screen.
+            if r.left > -32000 {
+                self.state.store.set("Window Main X Position", &r.left.to_string());
+                self.state.store.set("Window Main Y Position", &r.top.to_string());
+            }
+        }
+        if self.tray.is_some() { self.notify_icon(NIM_DELETE); }
+        self.quit = true;
+    }
+
+    /// Every half second: moves the pre amplifying of a copy of the settings, then reports and ends.
+    fn measure_step(&mut self) {
+        let status = self.state.write_delay();
+        let Some((length, file, delays)) = &mut self.measure else { return };
+        delays.extend(status.map(|d| d.as_secs_f64() * 1000.0));
+        if delays.len() as u32 * 500 >= length.as_millis() as u32 {
+            let _ = std::fs::write(file, measure::report(*length, delays));
+            self.quit = true;
+            return;
+        }
+        if !self.state.store.live {
+            let v = self.state.speaker().preamp;
+            self.state.set_preamp(if v > -10.0 { v - 0.1 } else { 0.0 }, true);
+            self.fill_speaker();
+            self.changed();
+        }
+    }
+
+    // ------------------------------------------------------------ hints
+
+    fn tool(&self, control: HWND) -> TTTOOLINFOW {
+        TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_IDISHWND | TTF_SUBCLASS, hwnd: self.hwnd, uId: control.0 as usize, lpszText: PWSTR(TEXT_CALLBACK), ..Default::default() }
+    }
+
+    fn add_tip(&self, control: HWND) {
+        win::send(self.tips, TTM_ADDTOOLW, 0, &self.tool(control) as *const _ as isize);
+    }
+
+    fn notify(&mut self, l: isize) -> Option<isize> {
+        // SAFETY: Windows passes a valid structure of the kind its code says.
+        unsafe {
+            let header = &*(l as *const NMHDR);
+            match header.code {
+                TTN_GETDISPINFOW => {
+                    // SAFETY: the control lives in this window.
+                    let id = GetDlgCtrlID(HWND(header.idFrom as _)) as u16;
+                    self.tip = self.tip_text(id).encode_utf16().chain([0]).collect();
+                    (*(l as *mut NMTTDISPINFOW)).lpszText = PWSTR(self.tip.as_mut_ptr());
+                }
+                UDN_DELTAPOS => {
+                    let up = (*(l as *const NMUPDOWN)).iDelta;
+                    self.finish_edit();
+                    self.state.current().delay = (self.state.speaker().delay + up as f64).max(0.0);
+                    self.after_shape();
+                    return Some(1);
+                }
+                _ => return None,
+            }
+        }
+        Some(0)
+    }
+
+    pub fn tip_text(&self, control: u16) -> String {
+        let t = |n| self.texts.get(n);
+        let s = self.state.speaker();
+        if let Some((i, part)) = band_of(control) {
+            let (b, n) = (&s.bands[i], i + 1);
+            return match part {
+                id::FREQ => format!("{} {} Hz {} {n}", t(34), num::text(b.freq), t(35)),
+                id::GAIN | id::SLIDER => format!("{} {} dB {} {n}", t(36), num::text(b.gain), t(35)),
+                id::Q => format!("{} {} {} {n}", if b.filter.is_cascade() { t(47) } else { t(38) }, num::text(b.q), t(35)),
+                _ if b.disabled => t(43).into(),
+                _ => format!("{} {} {n}, {}\r\n{}", t(3200 + b.filter as u16), t(35), t(41), t(42)),
+            };
+        }
+        let volume = || format!("{} {}%", t(573), self.volume.map_or(0, |v| v.0));
+        match control {
+            id::ICON => TITLE.into(),
+            id::SWITCH_ON => self.texts.with(27, "Peace"),
+            id::SWITCH_OFF => self.texts.with(28, "Peace"),
+            id::PREAMP | id::PREAMP_SLIDER => format!("{} {} dB {}{}", t(32), num::text(s.preamp), s.name, if self.anticlip { format!("\r\n{}", t(562)) } else { String::new() }),
+            id::SPEAKER_ON | id::MAIN_SPEAKER => t(26).into(),
+            id::SPEAKER_OFF | id::MAIN_MUTED => t(25).into(),
+            id::DETACH => t(24).into(),
+            id::ALL_GAIN => t(45).into(),
+            id::ALL_Q => t(46).into(),
+            id::DELAY | id::DELAY_ARROWS => t(72).into(),
+            id::DELAY_UNIT => t(73).into(),
+            id::GEQ_OFF | id::GEQ_ON => t(58).into(),
+            id::IMPORT => t(56).into(),
+            id::AUTOEQ => t(57).into(),
+            id::SET1..=id::SET4 => {
+                let list: Vec<String> = edit::FREQUENCY_SETS[(control - id::SET1) as usize].iter().map(|f| num::text(f.0)).collect();
+                format!("{} {}\r\n{}", t(51), list.join(", "), t(52))
+            }
+            id::FLATTEN => t(81).into(),
+            id::UP => format!("+{} dB {}", num::text(self.shape.0), t(83)),
+            id::DOWN => format!("-{} dB {}", num::text(self.shape.0), t(85)),
+            id::LEFT => t(87).into(),
+            id::RIGHT => t(89).into(),
+            id::EXPAND => t(91).into(),
+            id::COMPRESS => t(93).into(),
+            id::SPEAKER_TOGGLE => format!("{}, Ctrl+T", t(157)),
+            id::SPEAKERS => t(151).into(),
+            id::SPEAKER_CHANGE => t(152).into(),
+            id::SPEAKER_ADD => t(153).into(),
+            id::SPEAKER_REMOVE => t(154).into(),
+            id::SPEAKER_COPY => self.texts.with(185, &s.name),
+            id::SPEAKER_PASTE => t(188).replace("$1", self.state.copied.as_ref().map_or("", |c| &c.name)).replace("$2", &s.name),
+            id::DEVICES => t(196).into(),
+            id::CONFIGURATOR => t(2038).into(),
+            id::EFFECTS | id::EFFECTS_ON => t(76).into(),
+            id::COMMANDS | id::COMMANDS_ON => t(199).into(),
+            id::GRAPH => t(197).into(),
+            id::TEST => t(6501).into(),
+            id::MORE => format!("{}, Ctrl+=", t(60)),
+            id::LESS => format!("{}, Ctrl+-", t(62)),
+            id::BAND_LEFT => self.selected_band.map_or(String::new(), |i| format!("{} {} {}", t(64), i + 1, t(65))),
+            id::BAND_RIGHT => self.selected_band.map_or(String::new(), |i| format!("{} {} {}", t(66), i + 1, t(67))),
+            id::PREDEFINED => t(279).into(),
+            id::METER | id::METER_LABEL | id::NO_PEAK | id::PEAK => t(551).into(),
+            id::ANTICLIP | id::ANTICLIP_LABEL => t(561).into(),
+            id::VOLUME_METER => volume().replace(t(573), t(570)),
+            id::VOLUME | id::VOLUME_LABEL => volume(),
+            id::TASKBAR | id::TASKBAR_LABEL => t(566).into(),
+            id::SAVE => format!("{}, Ctrl+S", t(221)),
+            id::HOTKEY => t(231).into(),
+            id::RENAME => t(241).into(),
+            id::DELETE => t(261).into(),
+            id::SHORTCUT => t(321).into(),
+            id::EXPORT => t(301).into(),
+            id::AUTOMATION => t(350).into(),
+            id::MIDI => t(7952).into(),
+            id::DONATE | id::PAYPAL => t(531).into(),
+            id::SETTINGS => self.texts.with(801, SHORT),
+            id::HELP => "github.com/pleechka/peace-rs".into(),
+            id::TRAY => t(901).into(),
+            id::DONE => self.texts.with(1001, SHORT),
+            id::WIDE_LIST => t(if self.wide_list { 612 } else { 611 }).into(),
+            id::SMALL => t(if self.small { 602 } else { 601 }).into(),
+            id::PRESETS => if self.state.config.description.is_empty() { String::new() } else { self.state.config.description.replace('|', "\r\n") },
+            _ => String::new(),
+        }
+    }
+}
+
+/// Whether another peace-rs works on the real settings already; it is shown then.
+pub fn show_running() -> bool {
+    // SAFETY: plain window lookup.
+    let Ok(h) = (unsafe { FindWindowW(CLASS, None) }) else { return false };
+    let mut process = 0;
+    // SAFETY: the other program may take the foreground only if this one lets it.
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut process));
+        let _ = AllowSetForegroundWindow(process);
+    }
+    win::post(h, SHOW, 0, 0);
+    true
+}

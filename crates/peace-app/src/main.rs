@@ -1,36 +1,49 @@
-//! Window of peace-rs.
+//! Peace-rs: the main window of Peace for Equalizer APO, rewritten in Rust.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod app;
+#![allow(unsafe_op_in_unsafe_fn)]
 mod audio;
+mod form;
+mod graph;
+mod lang;
+mod layout;
+mod level;
 mod measure;
 mod meter;
+mod picture;
+mod state;
 mod store;
-mod text;
+#[cfg(test)]
+mod tests;
+mod win;
+mod window;
 mod writer;
 
-use eframe::egui;
 use std::{path::PathBuf, time::Duration};
 
+/// How often the level is read while sound plays.
+const FPS: f32 = 60.0;
+
 /// `--config-dir <folder>` works on a copy of the Equalizer APO folder.
-/// `--fps <n>` changes how often the moving level bars are drawn.
+/// `--language <name>` overrides the language set in Peace, e.g. `German`.
+/// `--fps <n>` changes how often the level bars may move.
+/// `--demo` moves the level bars without sound.
 /// `--measure <seconds> <file>` writes how smoothly the window ran and exits.
-fn main() -> eframe::Result {
+fn main() {
     let mut args = std::env::args_os().skip(1);
-    let (mut dir, mut measure, mut fps) = (None, None, app::FPS);
+    let mut options = window::Options { dir: None, fps: FPS, demo: false, measure: None, language: None };
     while let Some(a) = args.next() {
         match a.to_str() {
-            Some("--config-dir") => dir = args.next().map(PathBuf::from),
-            Some("--fps") => fps = args.next().and_then(|s| s.to_str()?.parse().ok()).filter(|f| *f >= 1.0).unwrap_or(app::FPS),
+            Some("--config-dir") => options.dir = args.next().map(PathBuf::from),
+            Some("--language") => options.language = args.next().and_then(|s| s.into_string().ok()),
+            Some("--fps") => options.fps = args.next().and_then(|s| s.to_str()?.parse().ok()).filter(|f| (1.0..=1000.0).contains(f)).unwrap_or(FPS),
+            Some("--demo") => options.demo = true,
             Some("--measure") => {
                 let seconds = args.next().and_then(|s| s.to_str()?.parse().ok()).unwrap_or(20);
-                measure = args.next().map(|f| measure::Measure::new(Duration::from_secs(seconds), f.into()));
+                options.measure = args.next().map(|f| (Duration::from_secs(seconds), f.into()));
             }
             _ => {}
         }
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1210.0, 720.0]).with_min_inner_size([760.0, 560.0]).with_title(app::TITLE),
-        ..Default::default()
-    };
-    eframe::run_native("peace-rs", options, Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, store::Store::open(dir), fps, measure)))))
+    if options.dir.is_none() && window::show_running() { return; }
+    window::run(options);
 }

@@ -1,0 +1,557 @@
+//! Opens real windows on a temporary folder and uses them through the same
+//! messages that Windows sends.
+use crate::{layout::id::{self, band, BANDS}, level, store::LAST, win, window::{self, with, App, Options}};
+use peace_core::{apo, ini, model::{Filter, MAX_BANDS, MIN_BANDS}, num, preset::{self, Limits}};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::{RwLock, RwLockReadGuard}, time::{Duration, Instant}};
+use windows::Win32::{
+    Foundation::*,
+    System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS},
+    UI::{Controls::*, WindowsAndMessaging::*},
+};
+
+struct Window {
+    dir: PathBuf,
+    h: HWND,
+    _others: Option<RwLockReadGuard<'static, ()>>,
+}
+
+/// Counting and timing need all windows but one to be closed.
+static ALONE: RwLock<()> = RwLock::new(());
+
+const PRESETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../peace-core/tests/fixtures");
+
+fn presets(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "peace"))
+}
+
+impl Window {
+    fn open(name: &str) -> Self {
+        // A failed test must not make the others fail.
+        let others = ALONE.read().unwrap_or_else(|e| e.into_inner());
+        let mut w = Self::open_alone(name);
+        w._others = Some(others);
+        w
+    }
+
+    fn open_alone(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("peace-rs-window-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for f in presets(Path::new(PRESETS)) { fs::copy(&f, dir.join(f.file_name().unwrap())).unwrap(); }
+        fs::copy(dir.join("Rock.peace"), dir.join(format!("{LAST}.peace"))).unwrap();
+        fs::write(dir.join("config.txt"), "Include: peace.txt\r\n").unwrap();
+        fs::write(dir.join("peace.ini"), "[General]\r\nSelected Configuration=Rock\r\nOther=kept\r\n").unwrap();
+        let mut w = Window { dir, h: HWND::default(), _others: None };
+        w.start("English");
+        w
+    }
+
+    fn start(&mut self, language: &str) {
+        self.h = window::create(Options { dir: Some(self.dir.clone()), fps: 60.0, demo: false, measure: None, language: Some(language.into()) });
+        self.app(|a| a.answers = Some(Vec::new()));
+    }
+
+    /// Ends the window like its X does; everything is on disk afterwards.
+    fn close(&mut self) {
+        win::send(self.h, WM_CLOSE, 0, 0);
+        assert!(with(self.h, |_| ()).is_none(), "still open");
+    }
+
+    fn app<R>(&self, f: impl FnOnce(&mut App) -> R) -> R {
+        with(self.h, f).expect("window is busy")
+    }
+
+    fn item(&self, id: u16) -> HWND {
+        self.app(|a| a.item(id)).unwrap_or_else(|| panic!("no control {id}"))
+    }
+
+    fn command(&self, id: u16, code: u32) {
+        win::send(self.h, WM_COMMAND, id as usize | (code as usize) << 16, 0);
+    }
+
+    fn click(&self, id: u16) {
+        self.command(id, BN_CLICKED);
+    }
+
+    fn answer(&self, answers: &[&str]) {
+        self.app(|a| a.answers = Some(answers.iter().map(|s| s.to_string()).collect()));
+    }
+
+    /// Types into a field and leaves it.
+    fn enter(&self, id: u16, text: &str) {
+        self.command(id, EN_SETFOCUS);
+        win::set_text(self.item(id), text);
+        self.command(id, EN_KILLFOCUS);
+    }
+
+    fn text(&self, id: u16) -> String {
+        win::text(self.item(id))
+    }
+
+    fn slide(&self, id: u16, position: i32, code: u32) {
+        let h = self.item(id);
+        win::send(h, TBM_SETPOS, 1, position as isize);
+        win::send(self.h, WM_VSCROLL, code as usize, h.0 as isize);
+    }
+
+    fn choose(&self, preset: &str) {
+        let i = self.app(|a| a.state.presets.iter().position(|p| p == preset)).unwrap();
+        win::send(self.item(id::PRESETS), LB_SETCURSEL, i, 0);
+        self.command(id::PRESETS, LBN_SELCHANGE);
+    }
+
+    fn speaker(&self, i: usize) {
+        let h = self.item(id::SPEAKERS);
+        win::send(h, LB_SETSEL, 0, -1);
+        win::send(h, LB_SETSEL, 1, i as isize);
+        self.command(id::SPEAKERS, LBN_SELCHANGE);
+    }
+
+    fn read(&self, file: &str) -> String {
+        ini::decode(&fs::read(self.dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}")))
+    }
+
+    /// What Peace writes for a stored configuration.
+    fn expected(&self, preset: &str) -> String {
+        apo::build(&preset::read(&self.read(&format!("{preset}.peace")), &Limits::default()), "", false)
+    }
+
+    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        fs::read_dir(&self.dir).unwrap().map(|f| f.unwrap().path()).map(|p| (p.clone(), fs::read(p).unwrap())).collect()
+    }
+
+    /// Every field shows what the state says.
+    fn check(&self, after: &str) {
+        self.app(|a| {
+            let s = a.state.speaker().clone();
+            let text = |id| win::text(a.item(id).unwrap_or_else(|| panic!("no control {id} after {after}")));
+            let enabled = |id| win::style(a.item(id).unwrap()) & WS_DISABLED.0 == 0;
+            assert!((MIN_BANDS..=MAX_BANDS).contains(&a.state.shown), "{after}");
+            assert!(!a.items.contains_key(&band(a.state.shown, id::FREQ)), "too many sliders after {after}");
+            assert_eq!(text(id::PREAMP), num::text(s.preamp), "pre amplifying after {after}");
+            assert_eq!(win::send(a.item(id::PREAMP_SLIDER).unwrap(), WM_USER, 0, 0), (s.preamp * 100.0).round() as isize, "{after}");
+            assert!(s.preamp.abs() <= a.state.limits.preamp);
+            for (i, b) in s.bands[..a.state.shown].iter().enumerate() {
+                assert_eq!(text(band(i, id::FREQ)), num::text(b.freq), "frequency {i} after {after}");
+                assert_eq!(text(band(i, id::GAIN)), num::text(b.gain), "gain {i} after {after}");
+                assert_eq!(text(band(i, id::Q)), num::text(b.q), "quality {i} after {after}");
+                assert_eq!(win::send(a.item(band(i, id::SLIDER)).unwrap(), WM_USER, 0, 0), -(b.gain * 100.0).round() as isize, "slider {i} after {after}");
+                assert_eq!(enabled(band(i, id::SLIDER)), a.state.has_gain(i), "slider {i} after {after}");
+                assert_eq!(enabled(band(i, id::FREQ)), !b.disabled, "frequency {i} after {after}");
+                assert!(b.gain.abs() <= a.state.limits.gain && b.freq.is_finite() && b.q.is_finite(), "{after}");
+            }
+            assert_eq!(win::send(a.item(id::SPEAKERS).unwrap(), LB_GETCOUNT, 0, 0) as usize, a.state.config.speakers.len(), "{after}");
+        });
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // SAFETY: a window of this thread; one that is gone is refused.
+        unsafe { let _ = DestroyWindow(self.h); }
+        // Of the files only the folder made for this test is removed.
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn opening_and_closing_writes_nothing() {
+    let mut w = Window::open("idle");
+    let before = w.files();
+    w.check("start");
+    w.close();
+    assert!(w.files() == before);
+}
+
+/// A visible window gets more messages while it closes than a hidden one.
+#[test]
+fn a_visible_window_closes() {
+    let mut w = Window::open("visible");
+    // SAFETY: plain window calls; far outside the screen it bothers nobody.
+    unsafe {
+        let _ = SetWindowPos(w.h, None, -20000, -20000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = ShowWindow(w.h, SW_SHOWNOACTIVATE);
+    }
+    w.click(id::MORE);
+    w.check("one more slider in a visible window");
+    w.close();
+    // SAFETY: plain window call.
+    assert!(!unsafe { IsWindow(Some(w.h)) }.as_bool());
+}
+
+#[test]
+fn choosing_a_preset_applies_it() {
+    let mut w = Window::open("choose");
+    w.choose("Vocal");
+    w.check("choosing");
+    w.close();
+    assert_eq!(w.read("peace.txt"), w.expected("Vocal"));
+    assert!(w.read("peace.ini").contains("Selected Configuration=Vocal\r\n") && w.read("peace.ini").contains("Other=kept"));
+    assert_eq!(w.expected(LAST), w.expected("Vocal"));
+    w.start("English");
+    assert_eq!(w.app(|a| a.state.title()), "Vocal");
+    assert!(win::text(w.h).contains(" - Vocal - speaker "), "{}", win::text(w.h));
+}
+
+#[test]
+fn off_and_mute() {
+    for (off, on, content) in [(id::SWITCH_ON, id::SWITCH_OFF, ""), (id::SPEAKER_ON, id::SPEAKER_OFF, "Preamp: -1000 dB")] {
+        let mut w = Window::open(if content.is_empty() { "off" } else { "mute" });
+        w.click(off);
+        w.close();
+        assert_eq!(w.read("peace.txt"), content);
+        w.start("English");
+        w.click(on);
+        w.close();
+        assert_eq!(w.read("peace.txt"), w.expected("Rock"));
+    }
+}
+
+#[test]
+fn an_edit_marks_the_preset_and_leaves_its_file_alone() {
+    let mut w = Window::open("edit");
+    let before = w.read("Rock.peace");
+    w.enter(band(0, id::GAIN), "3,3");
+    w.check("typing");
+    assert!(win::text(w.h).contains("Rock* - "));
+    w.close();
+    assert!(w.read("peace.txt").contains("Gain 3.3 dB"));
+    assert!(w.read("peace.ini").contains("Selected Configuration=Rock*\r\n"));
+    assert_eq!(w.read("Rock.peace"), before);
+    w.start("English");
+    assert_eq!(w.app(|a| (a.state.speaker().bands[0].gain, a.state.title())), (3.3, "Rock*".into()));
+}
+
+#[test]
+fn unsaved_changes_are_not_lost_without_asking() {
+    let w = Window::open("ask");
+    w.enter(band(0, id::GAIN), "4");
+    w.answer(&["no"]);
+    w.choose("Vocal");
+    assert_eq!(w.app(|a| a.state.title()), "Rock*");
+    assert_eq!(win::send(w.item(id::PRESETS), LB_GETCURSEL, 0, 0) as usize, w.app(|a| a.state.presets.iter().position(|p| p == "Rock")).unwrap());
+    w.answer(&["yes"]);
+    w.choose("Vocal");
+    assert_eq!(w.app(|a| a.state.title()), "Vocal");
+}
+
+/// Showing a value rounds it for the eye only. Every preset, every speaker,
+/// and the cursor in every field once.
+#[test]
+fn showing_a_preset_never_changes_it() {
+    let mut w = Window::open("show");
+    let before = w.files();
+    let mut shown = 0;
+    for path in presets(Path::new(PRESETS)).chain(presets(&Path::new(PRESETS).join("golden"))) {
+        let config = preset::read(&ini::decode(&fs::read(&path).unwrap()), &Limits::default());
+        w.app(|a| {
+            a.state.speaker = 0;
+            a.state.shown = config.bands_shown();
+            a.state.config = config.clone();
+            a.rebuild();
+        });
+        for speaker in 0..config.speakers.len() {
+            w.speaker(speaker);
+            for i in 0..config.bands_shown() {
+                for part in [id::FREQ, id::GAIN, id::Q] {
+                    w.command(band(i, part), EN_SETFOCUS);
+                    w.command(band(i, part), EN_KILLFOCUS);
+                }
+            }
+            assert_eq!(w.app(|a| a.state.speaker), speaker);
+            assert!(w.app(|a| a.state.config == config && !a.state.changed), "{} speaker {speaker}", path.display());
+        }
+        shown += 1;
+    }
+    assert_eq!(shown, 24 + 40);
+    w.close();
+    assert!(w.files() == before);
+}
+
+#[test]
+fn saving() {
+    let w = Window::open("save");
+    w.answer(&["Mine"]);
+    w.click(id::SAVE);
+    assert!(w.app(|a| a.state.presets.contains(&"Mine".to_string())));
+    assert_eq!(w.expected("Mine"), w.expected("Rock"));
+    // An existing preset is only overwritten after a yes, whatever the case of its letters.
+    let before = w.read("Vocal.peace");
+    w.answer(&["vocal", "no"]);
+    w.click(id::SAVE);
+    assert_eq!(w.read("Vocal.peace"), before);
+    for bad in ["", "..\\outside", "a/b", "Last Configuration", "a:b"] {
+        w.answer(&[bad, "yes", "yes"]);
+        let files = w.files().len();
+        w.click(id::SAVE);
+        assert_eq!(w.files().len(), files, "{bad}");
+    }
+    assert!(!w.dir.parent().unwrap().join("outside.peace").exists());
+}
+
+#[test]
+fn renaming_and_a_refused_delete() {
+    let w = Window::open("rename");
+    let content = w.read("Rock.peace");
+    w.answer(&["Vocal"]);
+    w.click(id::RENAME);
+    assert_eq!(w.read("Rock.peace"), content);
+    w.answer(&["Stone"]);
+    w.click(id::RENAME);
+    assert_eq!(w.read("Stone.peace"), content);
+    assert!(!w.dir.join("Rock.peace").exists());
+    assert_eq!(w.app(|a| a.state.title()), "Stone");
+    w.answer(&["no"]);
+    w.click(id::DELETE);
+    assert!(w.dir.join("Stone.peace").exists());
+}
+
+#[test]
+fn sliders_and_fields() {
+    let w = Window::open("sliders");
+    // The window counts downwards and in hundredths, and values snap to 0.1 dB.
+    w.slide(band(2, id::SLIDER), -523, TB_THUMBTRACK);
+    assert_eq!(w.text(band(2, id::GAIN)), "5.2");
+    w.slide(band(2, id::SLIDER), -523, TB_ENDTRACK);
+    w.check("dragging a slider");
+    w.slide(id::PREAMP_SLIDER, -650, TB_ENDTRACK);
+    assert_eq!(w.text(id::PREAMP), "-6.5");
+    // Far too large values stop at the limit, nonsense brings the old value back.
+    for (field, typed, shown) in [(band(0, id::GAIN), "9999", "30"), (band(0, id::GAIN), "-9999", "-30"), (band(0, id::GAIN), "abc", "-30"), (band(0, id::GAIN), "", "-30"),
+        (id::PREAMP, "-12,5", "-12.5"), (id::PREAMP, "1e999", "30"), (band(1, id::FREQ), "440", "440"), (band(1, id::Q), "2.5", "2.5")] {
+        w.enter(field, typed);
+        assert_eq!(w.text(field), shown, "typed {typed:?}");
+        w.check(typed);
+    }
+    // The fields behind the last slider set all sliders at once.
+    w.enter(id::ALL_GAIN, "1.5");
+    w.enter(id::ALL_Q, "3");
+    w.check("setting all");
+    w.app(|a| assert!(a.state.speaker().bands[..a.state.shown].iter().all(|b| b.gain == 1.5 && b.q == 3.0)));
+    // Right click on a slider and on a filter button.
+    win::send(w.h, WM_APP + 10, band(3, id::SLIDER) as usize, 0);
+    win::send(w.h, WM_APP + 10, band(4, id::FILTER) as usize, 0);
+    w.check("right clicks");
+    w.app(|a| assert!(a.state.speaker().bands[3].gain == 0.0 && a.state.speaker().bands[4].disabled));
+    w.click(band(4, id::FILTER));
+    w.app(|a| assert!(!a.state.speaker().bands[4].disabled));
+    // One notch of the wheel is 1 dB.
+    win::send(w.h, WM_APP + 11, band(3, id::SLIDER) as usize, 120);
+    win::send(w.h, WM_APP + 11, band(3, id::SLIDER) as usize, 120);
+    assert_eq!(w.text(band(3, id::GAIN)), "2");
+}
+
+#[test]
+fn speakers() {
+    let w = Window::open("speakers");
+    let count = w.app(|a| a.state.config.speakers.len());
+    w.answer(&["Front", "L R"]);
+    w.click(id::SPEAKER_ADD);
+    w.check("adding");
+    w.enter(id::PREAMP, "-4");
+    w.app(|a| assert_eq!((a.state.config.speakers.len(), a.state.speaker().name.as_str(), a.state.speaker().targets.as_str()), (count + 1, "Front", "L R")));
+    // Copy, go to another one, paste.
+    w.click(id::SPEAKER_COPY);
+    w.speaker(0);
+    w.click(id::SPEAKER_PASTE);
+    assert_eq!(w.text(id::PREAMP), "-4");
+    w.app(|a| assert_ne!(a.state.speaker().name, "Front"));
+    w.click(id::SPEAKER_TOGGLE);
+    w.app(|a| assert!(a.state.speaker().off));
+    w.click(id::SPEAKER_TOGGLE);
+    // The last speaker stays.
+    for _ in 0..count + 5 {
+        w.answer(&["yes"]);
+        w.click(id::SPEAKER_REMOVE);
+        w.check("removing");
+    }
+    assert_eq!(w.app(|a| a.state.config.speakers.len()), 1);
+}
+
+#[test]
+fn importing() {
+    let w = Window::open("import");
+    let file = w.dir.join("ParametricEQ.txt");
+    fs::write(&file, "Preamp: -6.1 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2000 Hz Gain -2.4 dB Q 1.41\n").unwrap();
+    w.answer(&[file.to_str().unwrap()]);
+    w.click(id::IMPORT);
+    w.check("importing");
+    w.app(|a| {
+        let s = a.state.speaker();
+        assert_eq!((s.preamp, s.bands[0].freq, s.bands[0].gain, s.bands[1].q), (-6.1, 105.0, 5.5, 1.41));
+        assert!(s.bands[2..a.state.shown].iter().all(|b| b.gain == 0.0));
+    });
+    fs::write(&file, "nothing to see here").unwrap();
+    let before = w.app(|a| a.state.config.clone());
+    w.answer(&[file.to_str().unwrap()]);
+    w.click(id::IMPORT);
+    assert!(w.app(|a| a.state.config == before));
+}
+
+/// Thousands of random clicks and values: the window always shows its state,
+/// and at the end the files hold exactly that state.
+#[test]
+fn random_use() {
+    let mut w = Window::open("random");
+    let mut seed = 20260521u64;
+    let mut next = move |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    const BUTTONS: [u16; 28] = [
+        id::SWITCH_ON, id::SWITCH_OFF, id::SPEAKER_ON, id::SPEAKER_OFF, id::FLATTEN, id::UP, id::DOWN, id::LEFT, id::RIGHT, id::EXPAND, id::COMPRESS, id::SET1, id::SET2, id::SET3, id::SET4,
+        id::GEQ_OFF, id::GEQ_ON, id::DELAY_UNIT, id::MORE, id::LESS, id::BAND_LEFT, id::BAND_RIGHT, id::SPEAKER_TOGGLE, id::SPEAKER_REMOVE, id::SPEAKER_COPY, id::SPEAKER_PASTE, id::WIDE_LIST, id::SETTINGS,
+    ];
+    let names = w.app(|a| a.state.presets.clone());
+    for step in 0..1500 {
+        let shown = w.app(|a| a.state.shown);
+        let i = next(shown);
+        let after = match next(12) {
+            0..=4 => {
+                let b = BUTTONS[next(BUTTONS.len())];
+                w.answer(&[["yes", "no"][next(2)]]);
+                w.click(b);
+                format!("button {b}")
+            }
+            5 | 6 => {
+                w.slide(band(i, id::SLIDER), next(6001) as i32 - 3000, TB_ENDTRACK);
+                format!("slider {i}")
+            }
+            7 | 8 => {
+                let (part, typed) = ([id::FREQ, id::GAIN, id::Q][next(3)], ["0", "-3.25", "17", "1000000", "-1", "0.001", "x", "1,5"][next(8)]);
+                w.enter(band(i, part), typed);
+                format!("{typed} in part {part} of {i}")
+            }
+            9 => {
+                let f = next(Filter::ALL.len() + 1);
+                w.app(|a| { a.select_band(Some(i)); a.choose_filter_of(i, f) });
+                format!("filter {f} for {i}")
+            }
+            10 => {
+                let s = next(w.app(|a| a.state.config.speakers.len()));
+                w.speaker(s);
+                format!("speaker {s}")
+            }
+            _ => {
+                let name = &names[next(names.len())];
+                w.answer(&["yes"]);
+                w.choose(name);
+                name.clone()
+            }
+        };
+        w.check(&format!("step {step}: {after}"));
+    }
+    let (config, on, muted) = w.app(|a| (a.state.config.clone(), a.state.on, a.state.muted));
+    w.close();
+    let expected = if muted { apo::build_mute("") } else if !on { apo::build_off("") } else { apo::build(&config, "", false) };
+    assert_eq!(w.read("peace.txt"), expected);
+    assert_eq!(w.expected(LAST), apo::build(&config, "", false));
+    // No preset was touched.
+    for f in presets(Path::new(PRESETS)) { assert!(fs::read(&f).unwrap() == fs::read(w.dir.join(f.file_name().unwrap())).unwrap()); }
+}
+
+fn count_children(h: HWND) -> usize {
+    // SAFETY: plain window calls.
+    unsafe { std::iter::successors(GetWindow(h, GW_CHILD).ok(), |c| GetWindow(*c, GW_HWNDNEXT).ok()).count() }
+}
+
+#[test]
+fn nothing_leaks() {
+    // SAFETY: plain calls about this process.
+    let objects = || unsafe { (GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS), GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS)) };
+    let _alone = ALONE.write().unwrap_or_else(|e| e.into_inner());
+    let w = Window::open_alone("leak");
+    w.app(|a| a.rebuild());
+    let before = objects();
+    let children = w.app(|a| a.controls.len());
+    let start = Instant::now();
+    for i in 0..100 { w.click(if i % 2 == 0 { id::MORE } else { id::LESS }); }
+    println!("one slider more or less takes {:?}", start.elapsed() / 100);
+    let start = Instant::now();
+    for _ in 0..20 { w.click(id::SMALL); }
+    println!("changing the view takes {:?}", start.elapsed() / 20);
+    // The delay field is the only one that is replaced each time.
+    let after = objects();
+    assert_eq!(count_children(w.h), children);
+    // One lost object per change would be more than 120.
+    assert!(after.0 < before.0 + 10 && after.1 < before.1 + 10, "{before:?} -> {after:?}");
+    let start = Instant::now();
+    for i in 0..40 {
+        w.answer(&["yes"]);
+        w.choose(["Vocal", "Rock"][i % 2]);
+    }
+    assert_eq!(w.app(|a| a.state.title()), "Rock");
+    println!("choosing a configuration takes {:?}", start.elapsed() / 40);
+}
+
+#[test]
+fn the_level_bar_only_paints_changes() {
+    let w = Window::open("level");
+    w.app(|a| a.audio.tell(crate::audio::Command::Bars(0, 0, 0)));
+    std::thread::sleep(Duration::from_millis(50));
+    let bar = w.item(id::METER);
+    let paints = || win::send(bar, PBM_GETSTEP, 0, 0);
+    win::send(bar, level::LENGTH, 100, 0);
+    let before = paints();
+    for _ in 0..50 { win::send(bar, level::LENGTH, 100, 0); }
+    assert_eq!(paints(), before);
+    win::send(bar, level::LENGTH, 101, 0);
+    assert_eq!((paints(), win::send(bar, PBM_GETPOS, 0, 0)), (before + 1, 101));
+}
+
+#[test]
+fn every_language_and_view_opens() {
+    for (language, _) in crate::lang::LANGUAGES {
+        let mut w = Window::open("language");
+        w.close();
+        w.start(language);
+        w.check(language);
+        for _ in 0..2 {
+            w.click(id::WIDE_LIST);
+            let bar = w.item(id::METER);
+            assert_eq!(win::send(bar, PBM_GETRANGE, 0, 0), win::client(bar).right as isize);
+            let [text, switch] = [id::EXPLANATION, id::SWITCH_ON].map(|i| win::window_rect(w.item(i)));
+            assert!(text.right <= switch.left + 60, "{language}");
+        }
+        w.click(id::SMALL);
+        assert!(!w.app(|a| a.items.contains_key(&BANDS)), "{language}");
+        w.choose("Vocal");
+        w.click(id::SMALL);
+        w.check(language);
+        // A hint must not fail for any control.
+        w.app(|a| for i in a.items.keys() { a.tip_text(*i); });
+    }
+}
+
+/// Every control that Peace shows is there, in the same place and size.
+#[test]
+fn the_window_is_the_one_of_peace() {
+    let mut w = Window::open("same");
+    w.close();
+    w.start("Russian UTF8");
+    w.app(|a| { a.state.shown = 13; a.rebuild(); });
+    let origin = { let mut p = POINT::default(); unsafe { let _ = windows::Win32::Graphics::Gdi::ClientToScreen(w.h, &mut p); } p };
+    let mut ours: Vec<(String, [i32; 4])> = w.app(|a| a.controls.iter().map(|c| c.1).filter(|h| win::style(*h) & WS_VISIBLE.0 != 0).map(|h| {
+        let mut class = [0u16; 64];
+        let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+        let r = win::window_rect(h);
+        let class = String::from_utf16_lossy(&class[..n]).to_lowercase().replace("peacerslevel", "msctls_progress32");
+        (class, [r.left - origin.x, r.top - origin.y, r.right - r.left, r.bottom - r.top])
+    }).collect());
+    let size = win::client(w.h);
+    let mut missing = Vec::new();
+    for line in include_str!("../tests/fixtures/peace-window.tsv").lines().filter(|l| !l.starts_with('#')) {
+        let v: Vec<&str> = line.split('\t').collect();
+        let p: Vec<i32> = v[1..5].iter().map(|n| n.parse().unwrap()).collect();
+        if v[0] == "window" {
+            assert_eq!([size.right, size.bottom], p[2..4]);
+            continue;
+        }
+        // The version of Windows decides the width of texts and of the small arrows.
+        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= 2 && (q[2] - p[2]).abs() <= 4;
+        match ours.iter().position(|(class, q)| class == v[0] && same(q)) {
+            Some(i) => { ours.swap_remove(i); }
+            None => missing.push(line),
+        }
+    }
+    assert!(missing.is_empty() && ours.is_empty(), "missing: {missing:#?}\nadditional: {ours:#?}");
+}

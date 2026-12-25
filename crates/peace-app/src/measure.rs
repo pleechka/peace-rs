@@ -1,52 +1,26 @@
-//! Records frames and visible meter movement, for comparison with Peace.
-use std::{path::PathBuf, time::{Duration, Instant}};
+//! `--measure`: records when the level bar moved and how long changes took to
+//! reach the disk, for comparison with Peace.
+use std::{sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex}, time::{Duration, Instant}};
 
-pub struct Measure {
-    length: Duration,
-    file: PathBuf,
-    start: Option<Instant>,
-    frames: Vec<Instant>,
-    /// Moments when the bar became at least one pixel longer or shorter.
-    moves: Vec<Instant>,
-    pixels: i32,
-    edited: Option<Instant>,
-    delays: Vec<f64>,
+static ON: AtomicBool = AtomicBool::new(false);
+static MOVES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+
+pub fn start() {
+    MOVES.lock().unwrap().clear();
+    ON.store(true, Relaxed);
 }
 
-impl Measure {
-    pub fn new(length: Duration, file: PathBuf) -> Self {
-        Measure { length, file, start: None, frames: Vec::new(), moves: Vec::new(), pixels: -1, edited: None, delays: Vec::new() }
-    }
+/// The bar became at least one pixel longer or shorter.
+pub fn moved() {
+    if ON.load(Relaxed) { MOVES.lock().unwrap().push(Instant::now()); }
+}
 
-    /// On a copy of the settings: asks for an edit every half second and notes
-    /// how long the previous one took to reach the disk.
-    pub fn edit_due(&mut self, delay: Option<Duration>) -> bool {
-        if self.edited.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { return false; }
-        if self.edited.replace(Instant::now()).is_some() {
-            self.delays.extend(delay.map(|d| d.as_secs_f64() * 1000.0));
-        }
-        true
-    }
-
-    /// Call once per frame with the bar length in pixels; true when finished.
-    pub fn frame(&mut self, pixels: i32) -> bool {
-        let now = Instant::now();
-        // The first second belongs to starting up.
-        let start = *self.start.get_or_insert(now + Duration::from_secs(1));
-        if now < start { return false; }
-        self.frames.push(now);
-        if pixels != self.pixels {
-            self.pixels = pixels;
-            self.moves.push(now);
-        }
-        if now - start < self.length { return false; }
-        self.delays.sort_by(f64::total_cmp);
-        let (middle, worst) = (self.delays.get(self.delays.len() / 2), self.delays.last());
-        let text = format!("frames: {}\nmeter moves: {}\nwrites: {}, median {:.1} ms, max {:.1} ms\n", stats(&self.frames, self.length), stats(&self.moves, self.length),
-            self.delays.len(), middle.unwrap_or(&0.0), worst.unwrap_or(&0.0));
-        let _ = std::fs::write(&self.file, text);
-        true
-    }
+pub fn report(length: Duration, delays: &mut [f64]) -> String {
+    ON.store(false, Relaxed);
+    delays.sort_by(f64::total_cmp);
+    let (middle, worst) = (delays.get(delays.len() / 2), delays.last());
+    format!("meter moves: {}\nwrites: {}, median {:.1} ms, max {:.1} ms\n", stats(&MOVES.lock().unwrap(), length),
+        delays.len(), middle.unwrap_or(&0.0), worst.unwrap_or(&0.0))
 }
 
 fn stats(times: &[Instant], length: Duration) -> String {

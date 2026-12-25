@@ -1,0 +1,155 @@
+# The controls of Peace 1.7.0.12 (Russian, 13 sliders, 96 dpi), read from the running program.
+# class	x	y	width	height	text
+window	0	0	831	645	
+static	5	5	736	20	Пользовательский интерфейс для Equalizer APO. Этот инструмент представляет Вам Peter Verbeek. Перевод - И. Тихонов (vk.com/ivanych001).
+static	777	3	48	48	
+static	691	17	70	21	
+static	5	28	90	20	Предусиление
+edit	95	25	50	20	
+msctls_trackbar32	210	22	386	28	
+static	179	28	31	20	-30 dB
+static	597	28	36	20	30 dB
+static	5	63	52	20	Частоты
+static	5	85	83	20	Уровень 30 dB
+static	5	223	77	20	Уровень 0 dB
+static	5	359	86	20	Уровень -30 dB
+static	5	383	52	20	Уровень
+static	5	403	72	20	Добротн. (Q)
+static	5	423	48	20	Фильтр
+static	153	25	19	21	
+button	630	25	44	18	
+edit	80	60	40	20	
+msctls_trackbar32	80	80	40	300	
+edit	80	381	40	20	
+edit	80	401	40	20	
+button	80	421	40	19	
+edit	122	60	40	20	
+msctls_trackbar32	122	80	40	300	
+edit	122	381	40	20	
+edit	122	401	40	20	
+button	122	421	40	19	
+edit	164	60	40	20	
+msctls_trackbar32	164	80	40	300	
+edit	164	381	40	20	
+edit	164	401	40	20	
+button	164	421	40	19	
+edit	206	60	40	20	
+msctls_trackbar32	206	80	40	300	
+edit	206	381	40	20	
+edit	206	401	40	20	
+button	206	421	40	19	
+edit	248	60	40	20	
+msctls_trackbar32	248	80	40	300	
+edit	248	381	40	20	
+edit	248	401	40	20	
+button	248	421	40	19	
+edit	290	60	40	20	
+msctls_trackbar32	290	80	40	300	
+edit	290	381	40	20	
+edit	290	401	40	20	
+button	290	421	40	19	
+edit	332	60	40	20	
+msctls_trackbar32	332	80	40	300	
+edit	332	381	40	20	
+edit	332	401	40	20	
+button	332	421	40	19	
+edit	374	60	40	20	
+msctls_trackbar32	374	80	40	300	
+edit	374	381	40	20	
+edit	374	401	40	20	
+button	374	421	40	19	
+edit	416	60	40	20	
+msctls_trackbar32	416	80	40	300	
+edit	416	381	40	20	
+edit	416	401	40	20	
+button	416	421	40	19	
+edit	458	60	40	20	
+msctls_trackbar32	458	80	40	300	
+edit	458	381	40	20	
+edit	458	401	40	20	
+button	458	421	40	19	
+edit	500	60	40	20	
+msctls_trackbar32	500	80	40	300	
+edit	500	381	40	20	
+edit	500	401	40	20	
+button	500	421	40	19	
+edit	542	60	40	20	
+msctls_trackbar32	542	80	40	300	
+edit	542	381	40	20	
+edit	542	401	40	20	
+button	542	421	40	19	
+edit	584	60	40	20	
+msctls_trackbar32	584	80	40	300	
+edit	584	381	40	20	
+edit	584	401	40	20	
+button	584	421	40	19	
+edit	626	381	40	20	
+edit	626	401	40	20	
+edit	669	401	33	20	
+button	718	401	104	20	Задержка, мс
+msctls_updown32	700	401	18	20	
+button	626	421	40	19	GEQ
+button	668	421	86	19	Импорт
+button	756	421	66	19	AutoEQ
+button	636	60	44	18	Набор 1
+button	683	60	44	18	Набор 2
+button	730	60	44	18	Набор 3
+button	777	60	44	18	Набор 4
+button	636	80	88	25	Выровнять
+button	734	80	22	25	Вниз
+button	756	80	22	25	Вверх
+button	778	80	22	25	Влево
+button	800	80	22	25	Вправо
+button	636	109	88	25	Расширить
+button	734	109	88	25	Сжать
+static	636	140	99	20	Выбрать динамик
+button	777	140	44	18	Enable or disable speaker equalization
+listbox	636	157	136	121	
+button	777	162	44	18	Add speaker
+button	777	185	44	18	Change speaker
+button	777	208	44	18	Remove speaker
+button	777	237	44	18	Copy speaker equalization
+button	777	260	44	18	Paste speaker equalization
+combobox	636	289	165	21	
+button	801	287	20	23	D
+button	636	320	88	25	Эффекты
+button	734	320	88	25	Команды
+button	636	350	88	25	Окно графика
+button	734	350	88	25	 Тест
+button	668	381	44	18	+
+button	717	381	44	18	−
+button	769	381	25	18	Влево
+button	797	381	25	18	Вправо
+button	10	446	20	20	+
+static	34	450	440	20	Сконфигурируйте эквалайзер выше или выберите сохраненную Вами конфигурацию
+listbox	10	470	200	160	
+static	255	520	159	20	Индикатор пиковых значений
+static	405	520	28	20	50%
+static	547	520	34	20	100%
+msctls_progress32	255	537	318	16	
+static	575	537	16	16	
+button	591	537	16	16	
+static	608	538	110	20	Предотвр. клиппинг
+msctls_progress32	255	557	318	8	
+static	259	568	19	21	
+msctls_trackbar32	279	564	296	28	
+static	574	574	100	20	54%
+static	603	574	120	20	
+button	591	554	16	16	
+static	608	555	60	20	On taskbar
+button	215	470	88	25	Сохранить
+button	308	470	88	25	Горяч. клавиша
+button	401	470	88	25	Переименовать
+button	494	470	88	25	Удалить
+button	587	470	88	25	Ярлык
+button	680	470	88	25	Экспорт
+button	215	500	24	63	
+button	215	569	30	17	MIDI disabled
+static	299	618	253	21	Поддержать Peace с помощью пожертвования
+static	557	618	103	14	
+button	733	505	88	25	Настройки
+button	733	540	88	25	Помощь
+button	733	575	88	25	В трей
+button	733	610	88	25	Завершить
+button	215	595	17	40	Увеличить ширину списка конфигураций
+button	237	617	44	18	Минимизировать

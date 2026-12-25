@@ -10,20 +10,27 @@ path = "src/main.rs"
 
 [dependencies]
 peace-core = { path = "../peace-core" }
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+windows-core = "0.101"
 
 [dependencies.windows]
 version = "0.101"
 features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
     "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_System_WindowsProgramming",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ]
-
-[dev-dependencies]
-egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }

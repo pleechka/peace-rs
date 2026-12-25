@@ -1,11 +1,11 @@
 //! The Equalizer APO configuration folder: presets and Peace's settings file.
 use peace_core::{ini::{self, Ini}, model::Config, preset::{self, Limits}};
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use windows::{
-    core::{w, HSTRING},
+    core::{w, HSTRING, PCWSTR},
     Win32::{
         System::{Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ}, WindowsProgramming::WritePrivateProfileStringW},
-        UI::WindowsAndMessaging::FindWindowW,
+        UI::{Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW}, WindowsAndMessaging::FindWindowW},
     },
 };
 
@@ -68,11 +68,31 @@ impl Store {
 }
 
 fn config_path() -> Option<PathBuf> {
+    registry(w!("ConfigPath"))
+}
+
+/// Where Equalizer APO and its device selector are installed.
+pub fn install_path() -> Option<PathBuf> {
+    registry(w!("InstallPath"))
+}
+
+/// Moves a file to the recycle bin.
+pub fn recycle(path: &Path) -> std::io::Result<()> {
+    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut o = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16, ..Default::default() };
+    // SAFETY: the double zero ends the list of files, which outlives the call.
+    match unsafe { SHFileOperationW(&mut o) } {
+        0 if !path.exists() => Ok(()),
+        code => Err(std::io::Error::from_raw_os_error(code)),
+    }
+}
+
+fn registry(value: PCWSTR) -> Option<PathBuf> {
     let mut buffer = [0u16; 512];
     let mut size = std::mem::size_of_val(&buffer) as u32;
     // SAFETY: the size in bytes of the buffer is passed along.
     let result = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\EqualizerAPO"), w!("ConfigPath"), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as _), Some(&mut size))
+        RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\EqualizerAPO"), value, RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as _), Some(&mut size))
     };
     result.is_ok().then(|| String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]).into())
 }

@@ -1,0 +1,226 @@
+//! What the window shows and what its buttons do, without any window code.
+use crate::{store::{self, Store, LAST}, writer::Writer};
+use peace_core::{apo, edit, import, ini::{self, Ini}, model::{Config, Filter, Speaker}, preset::{self, Limits}};
+
+pub struct State {
+    pub store: Store,
+    pub settings: Ini,
+    pub limits: Limits,
+    pub config: Config,
+    pub presets: Vec<String>,
+    pub selected: String,
+    pub changed: bool,
+    pub speaker: usize,
+    /// Number of sliders in the window.
+    pub shown: usize,
+    pub on: bool,
+    pub muted: bool,
+    pub copied: Option<Speaker>,
+    /// Peace itself is running: nothing is written then.
+    pub blocked: bool,
+    /// Something was changed since the last write of "Last Configuration".
+    pub unsaved: bool,
+    writer: Writer,
+    write_all: bool,
+    snap: f64,
+}
+
+impl State {
+    pub fn new(store: Store, writer: Writer) -> Self {
+        let limits = Limits::default();
+        let mut state = State {
+            settings: store.settings(), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), selected: String::new(),
+            changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, write_all: false, snap: 0.1, store, limits, writer,
+        };
+        state.reload();
+        state
+    }
+
+    /// Reads everything again, after Peace was used in between.
+    pub fn reload(&mut self) {
+        self.settings = self.store.settings();
+        let ini = &self.settings;
+        self.on = ini.number("General", "OnOff", 1.0) != 0.0;
+        self.muted = ini.number("General", "Muted", 0.0) != 0.0;
+        self.write_all = ini.number("General", "Write All", 0.0) == 1.0;
+        self.snap = ini.number("Changing Sliders", "dB Snap Value", 0.1).clamp(0.01, 10.0);
+        self.limits = Limits::from_settings(ini);
+        let selected = ini.string("General", "Selected Configuration");
+        self.changed = selected.ends_with('*');
+        self.selected = selected.trim_end_matches('*').into();
+        self.presets = self.store.presets();
+        self.config = self.store.load(LAST, &self.limits).unwrap_or_else(|_| preset::read("", &self.limits));
+        self.shown = self.config.bands_shown();
+        self.speaker = 0;
+        self.unsaved = false;
+    }
+
+    pub fn current(&mut self) -> &mut Speaker {
+        &mut self.config.speakers[self.speaker]
+    }
+
+    pub fn speaker(&self) -> &Speaker {
+        &self.config.speakers[self.speaker]
+    }
+
+    /// The selected configuration as shown in the title.
+    pub fn title(&self) -> String {
+        format!("{}{}", self.selected, if self.changed { "*" } else { "" })
+    }
+
+    pub fn write_error(&self) -> Option<String> {
+        self.writer.status().error
+    }
+
+    pub fn write_delay(&self) -> Option<std::time::Duration> {
+        self.writer.status().delay
+    }
+
+    /// Hands the current state to the writer thread.
+    pub fn send(&mut self) {
+        if !self.allowed() { return; }
+        // Equalizer APO looks for each word in the device's names and its GUID.
+        let c = &self.config;
+        let device = [c.device.replace(',', ""), c.device_guid.clone()].join(" ").trim().to_string();
+        let device = if c.device.trim().is_empty() { String::new() } else { device };
+        self.writer.output(if self.muted { apo::build_mute(&device) }
+            else if !self.on { apo::build_off(&device) }
+            else { apo::build(c, &device, self.write_all) });
+    }
+
+    pub fn edited(&mut self) {
+        self.changed = true;
+        self.unsaved = true;
+        self.send();
+    }
+
+    /// Whether files may be written: not after Peace was started.
+    pub fn allowed(&mut self) -> bool {
+        self.blocked |= self.store.original_running();
+        !self.blocked
+    }
+
+    /// Remembers the state for the next start.
+    pub fn save_current(&mut self) {
+        self.unsaved = false;
+        if !self.allowed() { return; }
+        let mut current = self.config.clone();
+        current.hotkey.clear();
+        self.writer.file(self.store.path(LAST), ini::encode(&preset::write(&current)));
+        self.store.set("Selected Configuration", &self.title());
+    }
+
+    /// Checks again whether Peace is running; true when that changed.
+    pub fn check_original(&mut self) -> bool {
+        let running = self.store.original_running();
+        std::mem::replace(&mut self.blocked, running) != running
+    }
+
+    pub fn set_on(&mut self, on: bool) {
+        self.on = on;
+        if self.allowed() { self.store.set("OnOff", if on { "1" } else { "0" }); }
+        self.send();
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        if self.allowed() { self.store.set("Muted", if muted { "1" } else { "0" }); }
+        self.send();
+    }
+
+    /// Choosing a configuration also switches the equalizer on, as in Peace.
+    pub fn activate(&mut self, name: &str) -> std::io::Result<()> {
+        self.config = self.store.load(name, &self.limits)?;
+        self.selected = name.into();
+        self.changed = false;
+        self.speaker = 0;
+        self.shown = self.config.bands_shown();
+        if !self.on { self.set_on(true); }
+        if self.muted { self.set_muted(false); }
+        self.send();
+        self.save_current();
+        Ok(())
+    }
+
+    pub fn exists(&self, name: &str) -> bool {
+        self.presets.iter().any(|p| p.to_lowercase() == name.to_lowercase())
+    }
+
+    pub fn save_as(&mut self, name: &str) -> std::io::Result<()> {
+        // The list is read back at once, so this small file is written here.
+        std::fs::write(self.store.path(name), ini::encode(&preset::write(&self.config)))?;
+        self.presets = self.store.presets();
+        self.selected = name.into();
+        self.changed = false;
+        self.save_current();
+        Ok(())
+    }
+
+    pub fn rename(&mut self, from: &str, to: &str) -> std::io::Result<()> {
+        if from != to && self.exists(to) && from.to_lowercase() != to.to_lowercase() { return Err(std::io::ErrorKind::AlreadyExists.into()); }
+        std::fs::rename(self.store.path(from), self.store.path(to))?;
+        self.presets = self.store.presets();
+        if self.selected == from {
+            self.selected = to.into();
+            self.save_current();
+        }
+        Ok(())
+    }
+
+    /// Takes over the filters of a text file for the current speaker.
+    pub fn import(&mut self, text: &str) -> bool {
+        let Some(found) = import::filters(text) else { return false };
+        let limits = self.limits;
+        self.shown = self.shown.max(found.bands.len());
+        let shown = self.shown;
+        for s in &mut self.config.speakers {
+            for b in &mut s.bands[..shown] { if b.freq == 0.0 { (b.freq, b.q) = (1000.0, limits.default_q); } }
+        }
+        let s = self.current();
+        s.preamp = found.preamp.clamp(-limits.preamp, limits.preamp);
+        for (i, b) in s.bands[..shown].iter_mut().enumerate() {
+            *b = found.bands.get(i).copied().unwrap_or(peace_core::model::Band { freq: 1000.0, gain: 0.0, q: limits.default_q, filter: Filter::Peak, disabled: false });
+            b.freq = b.freq.min(limits.max_freq);
+            b.gain = b.gain.clamp(-limits.gain, limits.gain);
+        }
+        self.edited();
+        true
+    }
+
+    pub fn set_preamp(&mut self, db: f64, snap: bool) {
+        let v = if snap { edit::snap(db, self.snap) } else { db }.clamp(-self.limits.preamp, self.limits.preamp);
+        if v != self.speaker().preamp {
+            self.current().preamp = v;
+            self.edited();
+        }
+    }
+
+    pub fn set_gain(&mut self, band: usize, db: f64, snap: bool) {
+        let v = if snap { edit::snap(db, self.snap) } else { db }.clamp(-self.limits.gain, self.limits.gain);
+        if v != self.speaker().bands[band].gain {
+            self.current().bands[band].gain = v;
+            self.edited();
+        }
+    }
+
+    /// Whether a slider's gain has any effect.
+    pub fn has_gain(&self, band: usize) -> bool {
+        let s = self.speaker();
+        !s.bands[band].disabled && (s.graphic_eq || s.bands[band].filter.spec().1)
+    }
+
+    pub fn has_effects(&self) -> bool {
+        let empty = preset::read("", &self.limits);
+        let c = &self.config;
+        c.effects != empty.effects || c.surround.on != 0.0 || c.upmix.on != 0.0 || c.midside.mid[1] != c.midside.side[1]
+    }
+
+    pub fn has_commands(&self) -> bool {
+        let c = &self.config;
+        [&c.commands_before, &c.commands_after_device, &c.commands_after].iter().any(|s| !s.is_empty())
+    }
+
+    pub fn can_save(name: &str) -> bool {
+        store::valid_name(name)
+    }
+}

@@ -32,11 +32,11 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, done: impl Fn() + Send + 'static) -> Self {
         let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let status = Arc::new(Mutex::new(Status::default()));
         let (q, s) = (queue.clone(), status.clone());
-        let thread = thread::Builder::new().name("writer".into()).spawn(move || work(&dir, &q, &s)).expect("writer thread");
+        let thread = thread::Builder::new().name("writer".into()).spawn(move || work(&dir, &q, &s, &done)).expect("writer thread");
         Writer { queue, status, thread: Some(thread) }
     }
 
@@ -71,7 +71,7 @@ impl Drop for Writer {
     }
 }
 
-fn work(dir: &Path, queue: &(Mutex<Queue>, Condvar), status: &Mutex<Status>) {
+fn work(dir: &Path, queue: &(Mutex<Queue>, Condvar), status: &Mutex<Status>, done: &dyn Fn()) {
     loop {
         let (output, files, quit) = {
             let idle = |q: &mut Queue| q.output.is_none() && q.files.is_empty() && !q.quit;
@@ -92,9 +92,12 @@ fn work(dir: &Path, queue: &(Mutex<Queue>, Condvar), status: &Mutex<Status>) {
             }
         }
         let mut s = status.lock().unwrap();
+        // The window only needs to hear about a change of the message.
+        let news = s.error != error;
         s.error = error;
         s.delay = delay.or(s.delay);
         drop(s);
+        if news { done(); }
         if quit && queue.0.lock().unwrap().output.is_none() {
             return;
         }
@@ -153,7 +156,7 @@ mod tests {
         let d = folder("busy");
         // Equalizer APO reads with FILE_SHARE_READ only.
         let reader = OpenOptions::new().read(true).share_mode(1).open(d.join("config.txt")).unwrap();
-        let w = Writer::new(d.clone());
+        let w = Writer::new(d.clone(), || ());
         let t = Instant::now();
         for i in 0..100 { w.output(format!("version {i}")); }
         assert!(t.elapsed() < Duration::from_millis(50), "{:?}", t.elapsed());
