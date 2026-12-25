@@ -189,7 +189,6 @@ impl App {
     }
 
     /// A line in the middle of the screen.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn message_on_screen(&mut self, title: &str, value: &str, off: bool, milliseconds: Option<u32>) {
         let quiet = self.answers.is_some();
         let osd = self.osd.get_or_insert_with(|| Osd::new(&self.state.settings));

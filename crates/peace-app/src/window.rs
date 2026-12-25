@@ -43,6 +43,7 @@ pub mod keys;
 pub mod automation;
 pub mod tabs;
 pub mod look;
+pub mod meters;
 pub mod notes;
 pub mod settings;
 pub mod translate;
@@ -78,6 +79,7 @@ const BALANCE_TIMER: usize = 6;
 const OSD_TIMER: usize = 7;
 const DAY_TIMER: usize = 8;
 const AUTOMATION_TIMER: usize = 9;
+const BLINK_TIMER: usize = 10;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -133,6 +135,7 @@ pub struct App {
     pub importing: Option<import::File>,
     pub hearing: Option<Box<hearing::Hearing>>,
     pub automation: automation::Watching,
+    pub muting: meters::Muting,
     /// Whether the open message is the one about the hearing test, not the one about the equalization.
     about_test: bool,
     /// Nothing may be heard, as in measurements and tests.
@@ -341,7 +344,7 @@ impl App {
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), about_test: false, quiet: options.demo || options.fps == 0.0,
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), muting: Default::default(), about_test: false, quiet: options.demo || options.fps == 0.0,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -395,6 +398,7 @@ impl App {
             self.audio.tell(Command::Bars(meter.0 as isize, volume.0 as isize, level::span(win::client(meter).right)));
         }
         self.watch();
+        self.arm();
     }
 
     /// Creating a control takes Windows about half a millisecond, moving one
@@ -602,7 +606,7 @@ impl App {
             id::DOWN => "arrowdown", id::UP => "arrowup", id::LEFT => "arrowleft", id::RIGHT => "arrowright", id::BAND_LEFT => "bandleft", id::BAND_RIGHT => "bandright",
             id::SPEAKER_TOGGLE => "speakertoggle", id::SPEAKER_ADD => "speakeradd", id::SPEAKER_CHANGE => "speakerchange", id::SPEAKER_REMOVE => "speakerremove",
             id::SPEAKER_COPY => "speakercopy", id::SPEAKER_PASTE => "speakerpaste", id::EFFECTS_ON | id::COMMANDS_ON => "changed", id::GRAPH => "graphshow", id::TEST => "headphones",
-            id::MORE => "plus", id::LESS => "minus", id::NO_PEAK => "nopeak", id::PEAK => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
+            id::MORE => "plus", id::LESS => "minus", id::NO_PEAK | id::NOT_FORCED => "nopeak", id::PEAK | id::FORCED => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
             id::AUTOMATION => self.automation_picture(), id::MIDI => "midioff",
             id::WIDE_LIST => if self.wide_list { "shortlist" } else { "largelist" },
             id::SMALL => if self.small { "maximize" } else { "minimize" },
@@ -718,7 +722,7 @@ impl App {
         self.enable(id::VOLUME, self.volume.is_some());
         if !self.dragging { self.slide(id::VOLUME, volume as i32); }
         self.set(id::VOLUME_LABEL, &format!("{volume}%"));
-        self.set(id::MUTED_LABEL, if muted { self.texts.get(580) } else { "" });
+        self.fill_forced();
     }
 
     /// The message takes the place of the explanation at the top.
@@ -872,6 +876,8 @@ impl App {
             // SAFETY: only asks for the number of the control.
             WM_CONTEXTMENU => match unsafe { GetDlgCtrlID(HWND(w as _)) } as u16 {
                 id::AUTOMATION => self.set_automatic(!self.state.automatic()),
+                id::ANTICLIP | id::ANTICLIP_LABEL if !self.easy => self.open_force_mute(),
+                id::METER => self.sound_panel(false),
                 _ => return None,
             },
             NEWS => self.read_news(),
@@ -892,13 +898,19 @@ impl App {
             }
             audio::VOLUME => {
                 self.volume = (w != usize::MAX).then_some((w as u32, l != 0));
+                if l == 0 { self.end_forced(); }
                 self.fill_volume();
             }
             audio::DEVICES => if w == 0 { self.audio.tell(Command::DefaultDevice) } else {
                 self.fill_devices();
+                self.fill_include();
                 self.follow_devices();
             },
             audio::CLIP => self.clip(w != 0),
+            audio::FORCED => self.forced(),
+            audio::OTHER => self.other_changed(w, l),
+            audio::CHANNELS => self.show_channels(w),
+            audio::CHANNEL_CLIP => self.channel_clips(w, l != 0),
             audio::TASKBAR => if let Some(t) = &self.taskbar { unsafe { let _ = t.SetProgressValue(self.hwnd, w as u64, 100); } },
             WRITTEN => self.fill_message(),
             control::WISH => self.read_wish(),
@@ -920,6 +932,7 @@ impl App {
             TRAY => self.tray_message(l as u32),
             WM_COPYDATA => return Some(self.request(l) as isize),
             WM_TIMER if w == DAY_TIMER => self.day_passes(),
+            WM_TIMER if w == BLINK_TIMER => self.blink(),
             WM_TIMER if w == AUTOMATION_TIMER => self.automation_step(),
             WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
             WM_TIMER if matches!(w, VOLUME_TIMER | BALANCE_TIMER | OSD_TIMER) => self.small_window_ends(w),
@@ -1263,6 +1276,7 @@ impl App {
                 self.watch();
             }
             id::TASKBAR | id::TASKBAR_LABEL => self.toggle_taskbar(),
+            id::METER => self.open_meters(),
             id::WIDE_LIST => {
                 self.wide_list = !self.wide_list;
                 if self.state.allowed() { self.state.store.set("Large Configurations List", if self.wide_list { "1" } else { "0" }); }
@@ -1862,7 +1876,11 @@ impl App {
             id::BAND_LEFT => self.selected_band.map_or(String::new(), |i| format!("{} {} {}", t(64), i + 1, t(65))),
             id::BAND_RIGHT => self.selected_band.map_or(String::new(), |i| format!("{} {} {}", t(66), i + 1, t(67))),
             id::PREDEFINED => t(279).into(),
-            id::METER | id::METER_LABEL | id::NO_PEAK | id::PEAK => t(551).into(),
+            id::METER => format!("{}\r\n{}\r\n{}", t(551), t(553), t(552)),
+            id::METER_LABEL | id::NO_PEAK | id::PEAK => t(551).into(),
+            id::NOT_FORCED => t(5881).into(),
+            id::FORCED => t(5882).into(),
+            id::ANTICLIP | id::ANTICLIP_LABEL if !self.easy => format!("{}\r\n{}", t(561), t(5798)),
             id::ANTICLIP | id::ANTICLIP_LABEL => t(561).into(),
             id::VOLUME_METER => volume().replace(t(573), t(570)),
             id::VOLUME | id::VOLUME_LABEL => volume(),

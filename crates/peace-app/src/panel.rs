@@ -41,10 +41,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult, Automation, Set, AboutGain }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult, Automation, Set, AboutGain, Meters, ForceMute }
 
 impl Kind {
-    const ALL: [Kind; 36] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult, Kind::Automation, Kind::Set, Kind::AboutGain];
+    const ALL: [Kind; 38] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult, Kind::Automation, Kind::Set, Kind::AboutGain, Kind::Meters, Kind::ForceMute];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -53,8 +53,8 @@ impl Kind {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
             Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save | Kind::Set => "Save", Kind::Automation => "Automation", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
-            Kind::Translate => "Translation", Kind::Import => "Import", Kind::Hearing => "Test", Kind::UseResult => "Use", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain => "",
+            Kind::Translate => "Translation", Kind::Import => "Import", Kind::Hearing => "Test", Kind::UseResult => "Use", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings", Kind::Meters => "Peak Meters",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain | Kind::ForceMute => "",
         }
     }
     /// All windows whose place is remembered.
@@ -62,12 +62,12 @@ impl Kind {
     /// Disappears when something else is clicked.
     fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider | Kind::GraphSelect) }
     /// Appears beside the mouse instead of in the middle.
-    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain) }
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain | Kind::ForceMute) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
     pub fn smallest(self) -> Option<(i32, i32)> {
-        match self { Kind::Commands => Some((5 + 6 * 93 + 150, 450)), Kind::Graph => Some((600, 250)), _ => None }
+        match self { Kind::Commands => Some((5 + 6 * 93 + 150, 450)), Kind::Graph => Some((600, 250)), Kind::Meters => Some((150, 16)), _ => None }
     }
 }
 
@@ -116,7 +116,7 @@ impl Panel {
             Kind::Volume => WS_POPUP | WS_THICKFRAME,
             k => WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if k.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) },
         };
-        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if matches!(s.kind, Kind::Mode | Kind::Hearing) { (WS_EX_APPWINDOW, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
+        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if matches!(s.kind, Kind::Mode | Kind::Hearing) { (WS_EX_APPWINDOW, Some(owner)) } else if matches!(s.kind, Kind::Meters | Kind::ForceMute) { (WS_EX_TOPMOST, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
         let (_, _, fw, fh) = win::frame(style, ex);
         let (w, h) = (s.size.0 + fw, s.size.1 + fh);
         let around = win::window_rect(owner);
@@ -594,7 +594,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_GETMINMAXINFO => if let Some((w, height)) = Some(GetPropW(h, LEAST).0 as usize).filter(|v| *v != 0).map(|v| ((v & 0xFFFF) as i32, (v >> 16) as i32)).or(Kind::from(kind).and_then(Kind::smallest)) {
             let (_, _, fw, fh) = win::frame(WINDOW_STYLE(win::style(h)), WINDOW_EX_STYLE(0));
-            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w + fw, y: height + fh };
+            let info = &mut *(l.0 as *mut MINMAXINFO);
+            info.ptMinTrackSize = POINT { x: w + fw, y: height + fh };
+            // Its height belongs to the number of channels.
+            if kind == Kind::Meters as usize { info.ptMaxTrackSize.y = height + fh; }
         },
         WM_SETCURSOR if (l.0 >> 16) as u32 == WM_LBUTTONDOWN && kind == Kind::Volume as usize && GetDlgCtrlID(HWND(w.0 as _)) as u16 == DRAG => {
             let _ = ReleaseCapture();

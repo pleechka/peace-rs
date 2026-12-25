@@ -268,6 +268,16 @@ impl App {
                 _ => channels.len() as isize,
             };
         }
+        if let 10..=13 = what {
+            let open = self.panel(Kind::Meters).is_some();
+            match what {
+                10 | 11 if open == (what == 10) => return ALREADY,
+                13 => return side(open),
+                _ if open => self.close_panel(Kind::Meters),
+                _ => self.open_meters(),
+            }
+            return if what == 12 { side(!open) } else { DONE };
+        }
         let Some((volume, muted)) = self.volume else { return -8 };
         match what {
             0 | 1 => {

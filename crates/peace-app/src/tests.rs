@@ -215,6 +215,15 @@ fn sound_devices_open_and_close() {
     w.start_with("English", 60.0);
     std::thread::sleep(Duration::from_millis(500));
     w.app(|a| a.audio.tell(crate::audio::Command::DefaultDevice));
+    // The window with all channels has as many lines as the device has channels. Nothing here is loud enough for 200 percent.
+    w.app(|a| { a.open_meters(); a.audio.tell(crate::audio::Command::Force(crate::audio::Force { on: true, limit: 200.0, listener: true, include: "none".into() })); });
+    std::thread::sleep(Duration::from_millis(500));
+    w.pump();
+    if let Some((_, channels)) = crate::audio::peaks() {
+        use crate::window::meters::meters_id::*;
+        let window = win::parent(w.part(Kind::Meters, BARS));
+        assert_eq!(win::client(window).bottom, 16 * channels.len().clamp(1, 8) as i32);
+    }
     w.close();
 }
 
@@ -2651,6 +2660,7 @@ fn other_programs_control_everything() {
     // The settings window stops everything but the way back.
     assert_eq!((r.ask(0, 0, 0), r.ask(0, 3, 0), r.ask(0, 0, 0), r.ask(3, 3, 0), r.name(0, 0, "Vocal"), r.ask(0, 2, 0), r.ask(0, 2, 0)), (1, 1, 2, -2, -2, 1, 2));
     assert_eq!([7, 4, 4, 7, 6, 11, 9, 8].map(|what| r.ask(1, what, 0)), [1, 1, 2, 2, 1, 1, 1, 1]);
+    assert_eq!([13, 10, 10, 12, 12, 11, 11].map(|what| r.ask(4, what, 0)), [2, 1, 2, 2, 1, 1, 2]);
     assert_eq!((r.name(10, 0, "All devices"), r.name(10, 0, "No such device")), (1, -6));
 
     // Nothing a program can send breaks anything. The device selector stays closed.
@@ -2680,4 +2690,106 @@ fn the_control_file_chooses_a_configuration() {
     // Not finished yet.
     assert_eq!(wish("[General]\r\n"), "Vocal");
     assert!(file.exists());
+}
+
+#[test]
+fn the_levels_of_all_channels() {
+    use crate::window::meters::meters_id::*;
+    let mut w = Window::open("meters");
+    let area = |w: &Window| win::client(win::parent(w.part(Kind::Meters, BARS)));
+    win::send(w.item(id::METER), WM_LBUTTONDOWN, 1, 0);
+    let mut m = MSG::default();
+    // SAFETY: a message of this thread.
+    unsafe { if PeekMessageW(&mut m, None, WM_COMMAND, WM_COMMAND, PM_REMOVE).as_bool() { DispatchMessageW(&m); } }
+    assert_eq!((area(&w).bottom, win::client(w.part(Kind::Meters, BARS)).right), (32, 310));
+    let seen = |w: &Window, id: u16| win::style(w.part(Kind::Meters, id)) & WS_VISIBLE.0 != 0;
+    win::send(w.h, crate::audio::CHANNELS, 6, 0);
+    assert_eq!((area(&w).bottom, seen(&w, NAMES + 5), seen(&w, NAMES + 6)), (96, true, false));
+    win::send(w.h, crate::audio::CHANNEL_CLIP, 3, 1);
+    assert_eq!([LOUD, QUIET, LOUD + 3, QUIET + 3].map(|id| seen(&w, id)), [false, true, true, false]);
+    win::send(w.h, crate::audio::CHANNEL_CLIP, 3, 0);
+    win::send(w.h, crate::audio::CHANNEL_CLIP, 300, 1);
+    assert!(seen(&w, QUIET + 3));
+
+    // A mark stays where the level was, and only what changed is painted.
+    let bar = w.part(Kind::Meters, BARS);
+    let paints = |l: usize, m: isize| { let before = win::send(bar, PBM_GETSTEP, 0, 0); win::send(bar, level::LENGTH, l, m); win::send(bar, PBM_GETSTEP, 0, 0) - before };
+    assert_eq!((paints(100, 100), paints(50, 100), paints(50, 100), paints(50, 90), paints(0, 0)), (1, 1, 0, 1, 1));
+
+    // The bars follow the width of the window, which is remembered. The height belongs to the channels.
+    let window = win::parent(bar);
+    let r = win::window_rect(window);
+    // SAFETY: plain window call.
+    unsafe { let _ = SetWindowPos(window, None, 0, 0, r.right - r.left + 90, 700, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
+    w.pump();
+    assert_eq!((area(&w).bottom, win::client(bar).right), (96, 400));
+    w.app(|a| a.close_panel(Kind::Meters));
+    w.click(id::METER);
+    assert_eq!(win::client(w.part(Kind::Meters, BARS)).right, 400);
+    w.close();
+    assert!(w.read("peace.ini").contains("Peak Meters Width=400"));
+}
+
+#[test]
+fn forced_muting() {
+    use crate::window::meters::meters_id::*;
+    let mut w = Window::open("forced");
+    let muted = |w: &Window, volume: usize, on: bool| { win::send(w.h, crate::audio::VOLUME, volume, on as isize); };
+    let lights = |w: &Window| [id::NOT_FORCED, id::FORCED].map(|i| win::style(w.item(i)) & WS_VISIBLE.0 != 0);
+    assert_eq!(lights(&w), [false, false]);
+    win::send(w.h, WM_CONTEXTMENU, w.item(id::ANTICLIP).0 as usize, 0);
+    let seen = |w: &Window, id: u16| win::style(w.part(Kind::ForceMute, id)) & WS_VISIBLE.0 != 0;
+    let picture = |w: &Window, id: u16| { win::send(win::parent(w.part(Kind::ForceMute, id)), WM_COMMAND, id as usize, 0); w.pump(); };
+    picture(&w, OFF);
+    assert_eq!((seen(&w, ON), seen(&w, OFF), lights(&w)), (true, false, [true, false]));
+    let slider = w.part(Kind::ForceMute, LIMIT);
+    win::send(slider, TBM_SETPOS, 1, 70);
+    win::send(win::parent(slider), WM_HSCROLL, TB_ENDTRACK as usize, slider.0 as isize);
+    w.pump();
+    w.press(Kind::ForceMute, FLASH);
+    w.press(Kind::ForceMute, LISTENER);
+    assert!(seen(&w, INPUT) && !seen(&w, OTHERS) && !seen(&w, OTHERS + 2));
+    win::send(w.h, crate::audio::OTHER, 0, 40 | 256);
+    assert_eq!([0, 1, 2].map(|n| seen(&w, OTHERS + n)), [false, true, true]);
+    assert_eq!(win::text(w.part(Kind::ForceMute, OTHERS + 3)), "40%");
+    win::send(w.h, crate::audio::OTHER, 0, -1);
+    assert!(!seen(&w, OTHERS + 2));
+    win::send(w.h, crate::audio::OTHER, 9, 40);
+
+    // It happens, and ends as soon as somebody switches the sound on again.
+    muted(&w, 80, false);
+    win::send(w.h, crate::audio::FORCED, 0, 0);
+    muted(&w, 80, true);
+    assert_eq!((lights(&w), w.text(id::MUTED_LABEL).as_str()), ([false, true], "volume forced muted"));
+    assert!(win::text(w.part(Kind::ForceMute, LAST)).starts_with("Last forced muting at "));
+    muted(&w, 80, false);
+    assert_eq!((lights(&w), w.text(id::MUTED_LABEL).as_str()), ([true, false], ""));
+    muted(&w, 80, true);
+    assert_eq!(w.text(id::MUTED_LABEL), "volume muted");
+    w.close();
+    let ini = w.read("peace.ini");
+    for line in ["Enabled=1", "Volume=70", "Flash Taskbar=0", "Secondary Device=1", "Last Time=", "Last Date="] { assert!(ini.contains(line), "{line}: {ini}"); }
+}
+
+#[test]
+fn the_level_windows_have_room_in_every_language() {
+    use crate::window::meters::meters_id::*;
+    let w = Window::open("level room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| {
+            a.texts = crate::lang::Texts::new(language);
+            for (key, value) in [("Secondary Device", "1"), ("Include Device", "x"), ("Last Time", "23:59:59"), ("Last Date", "28.12.2026")] { a.state.remember("Forced Muting", key, value); }
+            a.open_force_mute();
+            a.open_meters();
+        });
+        for which in 0..2 { win::send(w.h, crate::audio::OTHER, which, 100); }
+        win::send(w.h, crate::audio::CHANNELS, 8, 0);
+        for (kind, id) in [(Kind::ForceMute, HELP), (Kind::Meters, BARS)] {
+            tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
+            w.app(|a| a.close_panel(kind));
+        }
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
 }

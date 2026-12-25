@@ -1,6 +1,4 @@
 //! Short messages in the middle of the screen, for changes made without the window.
-// MIDI controllers and forced muting will show these messages.
-#![cfg_attr(not(test), allow(dead_code))]
 use crate::win;
 use peace_core::ini::Ini;
 use windows::{
@@ -102,6 +100,7 @@ impl Osd {
         }
     }
 
+    #[cfg(test)]
     pub fn text(&self) -> String {
         self.lines.iter().map(|l| format!("{} {}\n", l.title, l.value)).collect()
     }

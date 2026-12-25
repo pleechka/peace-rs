@@ -154,6 +154,7 @@ impl App {
         if kind == Kind::AutoEq { self.autoeq_closed(); }
         if kind == Kind::Import { self.importing = None; }
         if kind == Kind::Automation { self.automation_closed(); }
+        if kind == Kind::Meters { self.meters_closed(); }
         let Some(i) = self.panels.iter().position(|p| p.kind == kind) else { return };
         let p = self.panels.remove(i);
         let r = win::window_rect(p.hwnd);
@@ -178,6 +179,7 @@ impl App {
             Kind::Hotkey | Kind::Save => self.key_event(e),
             Kind::Automation | Kind::Set => self.automation_event(e),
             Kind::AboutGain => {}
+            Kind::Meters | Kind::ForceMute => self.meters_event(e),
             Kind::Settings | Kind::SliderKeys => self.settings_event(e),
             Kind::Look | Kind::Themes => self.look_event(e),
             Kind::Translate => self.translate_event(e),

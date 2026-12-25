@@ -29,7 +29,7 @@ impl App {
     pub(super) fn color(&self) -> &'static str { COLORS.get(self.state.config.icon as usize).copied().unwrap_or(COLORS[0]) }
 
     fn tray_now(&self) -> Tray {
-        let icon = picture::icon_name(if self.state.on { self.color() } else { "off" }, self.state.muted);
+        let icon = picture::icon_name(if self.state.on != self.muting.blink { self.color() } else { "off" }, self.state.muted);
         let mut tip = format!("{SHORT} {}\r\n{}", env!("CARGO_PKG_VERSION"), self.state.title());
         if self.setting("Tray Pre Amp Show", 0.0) { tip += &format!("\r\n{} {} dB", self.texts.get(21), num::text(self.state.config.speakers[0].preamp)); }
         Tray { icon, tip }
@@ -82,8 +82,10 @@ impl App {
 
     /// A message beside the icon, if the user wants them.
     pub(super) fn tray_note(&mut self, text: &str) {
-        if self.setting("Show Tray Message", 1.0) { self.notify_icon(NIM_MODIFY, Some(text)); }
+        if self.setting("Show Tray Message", 1.0) { self.tell_tray(text); }
     }
+
+    pub(super) fn tell_tray(&self, text: &str) { self.notify_icon(NIM_MODIFY, Some(text)); }
 
     pub(super) fn visible(&self) -> bool { win::style(self.hwnd) & WS_VISIBLE.0 != 0 }
 
@@ -241,8 +243,7 @@ impl App {
             Item::Effects => { self.reveal(); self.click(id::EFFECTS) }
             Item::Mute => self.act(Action::Mute),
             Item::Preamp => self.tray_volume(),
-            // SAFETY: constant strings.
-            Item::Devices => unsafe { ShellExecuteW(None, None, w!("control.exe"), w!("mmsys.cpl,,0"), None, SW_SHOWNORMAL); },
+            Item::Devices => self.sound_panel(false),
             Item::Configurator => self.configurator(),
             Item::Positions => self.reset_positions(),
             Item::Window => self.toggle(),
