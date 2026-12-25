@@ -1,0 +1,147 @@
+[Upmix]
+Upmix On=1
+Upmix Way=1
+Upmix Speakers=0
+Upmix Bass Redirect=0.4
+Upmix Front Rear=2.36
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=SUB
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=rc
+SpeakerName1=x
+SpeakerId2=2
+SpeakerTargets2=L R
+SpeakerName2=x
+SpeakerId3=3
+SpeakerTargets3=L R
+SpeakerName3=x
+[Frequencies]
+Frequency3=12344
+Frequency15=898.63
+Frequency16=12581
+Frequency19=565.04
+Frequency21=10598
+Frequency22=575.1
+Frequency23=18466
+Frequency25=16513
+Frequency27=4313
+Frequency29=170
+[Gains]
+Gain3=-13.2
+Gain15=-26.1
+Gain16=6.3
+Gain19=21.7
+Gain21=-21.5
+Gain22=7.1
+Gain23=-7.5
+Gain27=-30.5
+Gain29=-20.7
+[Qualities]
+Quality3=4.966
+Quality15=12.314
+Quality19=19.328
+Quality22=11.524
+Quality23=1.669
+Quality25=3.668
+Quality27=20
+Quality29=15.691
+[Filters]
+Filter22=2
+Filter23=5
+Filter27=13
+[Disabled]
+[Frequencies1]
+Frequency2=276
+Frequency10=797.68
+Frequency11=1181
+Frequency12=14384
+Frequency22=148.8
+Frequency30=16524
+Frequency31=128.62
+[Gains1]
+Gain10=-32.4
+Gain11=32.4
+Gain22=-21.2
+Gain31=13.7
+[Qualities1]
+Quality12=21
+Quality22=10.167
+Quality30=18.145
+Quality31=19.391
+[Filters1]
+Filter12=11
+Filter31=7
+[Disabled1]
+Disabled10=1
+Disabled11=1
+[Frequencies2]
+Frequency10=117.52
+Frequency14=221.89
+Frequency19=18590
+Frequency24=880.36
+Frequency25=899.16
+Frequency31=2552
+[Gains2]
+Gain10=26
+Gain14=-25.7
+Gain19=13.6
+Gain25=-25.4
+[Qualities2]
+Quality14=0.765
+Quality19=5.533
+Quality24=2.993
+Quality31=9.178
+[Filters2]
+Filter14=2
+[Disabled2]
+[Frequencies3]
+Frequency3=19067
+Frequency5=806.05
+Frequency7=668.79
+Frequency12=125.05
+Frequency15=218.24
+Frequency16=13473
+Frequency17=6285
+Frequency21=762.43
+Frequency24=1876
+[Gains3]
+Gain3=6.3
+Gain7=4.1
+Gain12=-17.7
+Gain15=-31.2
+Gain16=32.8
+Gain17=17.1
+Gain24=-25.9
+[Qualities3]
+Quality5=8.617
+Quality7=14.492
+Quality15=3.784
+Quality16=3.872
+Quality17=4.853
+Quality21=13.028
+Quality24=3.388
+[Filters3]
+Filter3=5
+Filter7=5
+Filter12=15
+[Disabled3]
+Disabled21=1
+[General]
+Stereo Balance=0.37
+Reverse when=1
+Downmix Way=1
+Stereo Widening=18
+Spatial Shift=7.9
+Effects when=1
+Bass Frequency=119
+Treble Frequency=4607
+PreAmp=3
+Delay=6.6
+PreAmp1=36
+Delay1=17
+Off1=1
+Delay2=24.6
+PreAmp3=-4.2
+Delay Unit3=1

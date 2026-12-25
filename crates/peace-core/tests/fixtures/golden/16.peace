@@ -1,0 +1,108 @@
+[Upmix]
+Upmix On=1
+Upmix Way=0
+Upmix Speakers=4
+Upmix Bass Redirect=1
+Upmix Front Rear=1.87
+Upmix Left Right=-0.38
+[Midside]
+Midside Gain Mid=2.7
+Midside Frequency Mid=6671
+Midside Quality Mid=1.03
+Midside Gain Side=-6.7
+Midside Frequency Side=6688
+Midside Quality Side=1.03
+[Commands]
+0=Preamp: -1 dB	Channel: L
+1=Include: extra.txt
+2=Channel: all
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=All
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=All
+SpeakerName1=x
+[Frequencies]
+Frequency3=104.22
+Frequency4=303.55
+Frequency11=2074
+Frequency18=599.6
+Frequency22=5451
+Frequency23=21384
+Frequency26=861.07
+Frequency31=440.22
+[Gains]
+Gain3=-34.3
+Gain4=-31.7
+Gain11=-13
+Gain18=-0.3
+Gain22=-30.5
+Gain31=-31.3
+[Qualities]
+Quality4=13
+Quality11=5.335
+Quality18=10.373
+Quality22=8.019
+Quality23=3.675
+Quality26=10.795
+Quality31=15
+[Filters]
+Filter4=13
+Filter26=1
+Filter31=10
+[Disabled]
+Disabled22=1
+Disabled31=1
+[Frequencies1]
+Frequency1=250.65
+Frequency4=608.95
+Frequency5=9859
+Frequency6=1597
+Frequency7=608.6
+Frequency17=815.16
+Frequency18=15971
+Frequency20=18363
+Frequency24=11489
+Frequency25=7772
+Frequency26=3143
+Frequency29=819.99
+[Gains1]
+Gain1=-32.1
+Gain4=20.1
+Gain5=-32.5
+Gain6=-33.5
+Gain18=0.9
+Gain20=-10.9
+Gain24=20.2
+Gain25=-11.8
+Gain26=31.3
+Gain29=5.3
+[Qualities1]
+Quality1=7.061
+Quality7=13.224
+Quality17=16.991
+Quality18=14
+Quality20=7.197
+Quality24=14.836
+Quality25=19.656
+Quality26=18.567
+Quality29=3.912
+[Filters1]
+Filter18=10
+Filter20=4
+[Disabled1]
+Disabled4=1
+[General]
+Stereo Balance=-0.4
+Spatial Setup=0
+Reverse when=1
+Upmix=2
+Upmix Way=0
+Echo Delay=320.5
+Fake Stereo=1
+Fake Stereo Delay=12.7
+Fake Stereo Frequency=3304
+Muting Type=1
+Effects when=1
+Treble Frequency=9665

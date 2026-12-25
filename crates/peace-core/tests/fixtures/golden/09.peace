@@ -1,0 +1,165 @@
+[Upmix]
+Upmix On=1
+Upmix Way=0
+Upmix Speakers=4
+Upmix Bass Redirect=0
+Upmix Front Rear=1.9
+Upmix Left Right=-0.73
+[Commands]
+0=Preamp: -1 dB	Channel: L
+1=Include: extra.txt
+2=Channel: all
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=L
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=L R
+SpeakerName1=x
+SpeakerId2=2
+SpeakerTargets2=L
+SpeakerName2=x
+SpeakerId3=3
+SpeakerTargets3=RL RR SL SR
+SpeakerName3=x
+[Frequencies]
+Frequency3=5862
+Frequency5=559
+Frequency8=13343
+Frequency20=13711
+Frequency21=13619
+Frequency22=5615
+Frequency27=20558
+Frequency28=149.67
+Frequency29=20009
+Frequency31=5364
+[Gains]
+Gain3=10.2
+Gain8=34.8
+Gain20=-10.5
+Gain21=14.3
+Gain22=-19
+Gain27=34.6
+Gain29=21.9
+Gain31=-4.9
+[Qualities]
+Quality5=5.671
+Quality20=15.681
+Quality21=8.277
+Quality22=10.32
+Quality27=6.38
+Quality28=10.841
+Quality29=10.925
+Quality31=18.612
+[Filters]
+Filter3=6
+Filter5=5
+Filter8=2
+Filter21=9
+Filter22=8
+[Disabled]
+[Frequencies1]
+Frequency1=13087
+Frequency8=13664
+Frequency9=80.89
+Frequency11=6903
+Frequency15=22215
+Frequency16=142.02
+Frequency20=3672
+Frequency21=15306
+Frequency22=683.64
+Frequency23=854.07
+[Gains1]
+Gain1=0
+Gain8=15.9
+Gain9=-11.2
+Gain11=17.2
+Gain15=0.4
+Gain20=-31.6
+Gain21=23.7
+Gain22=-30
+Gain23=-8.6
+[Qualities1]
+Quality1=3.054
+Quality8=18.387
+Quality11=9
+Quality15=13.379
+Quality20=4.308
+Quality21=1.137
+Quality22=6.622
+Quality23=7.724
+[Filters1]
+Filter11=12
+Filter16=6
+Filter20=3
+[Disabled1]
+Disabled1=1
+[Frequencies2]
+Frequency1=7551
+Frequency10=830.98
+Frequency12=683.85
+Frequency19=3604
+Frequency23=295.39
+Frequency27=494.42
+Frequency28=281.37
+[Gains2]
+Gain1=15.6
+Gain12=-34.8
+Gain23=-5.1
+Gain27=-25.2
+Gain28=0.3
+[Qualities2]
+Quality1=6.933
+Quality19=16.824
+Quality23=4.666
+Quality27=12.475
+Quality28=2.279
+[Filters2]
+[Disabled2]
+[Frequencies3]
+Frequency1=553.1
+Frequency8=21864
+Frequency12=38
+Frequency17=87.3
+Frequency20=14332
+Frequency21=171
+Frequency22=74.59
+Frequency24=3698
+[Gains3]
+Gain8=-28.4
+Gain12=9.2
+Gain17=34.7
+Gain20=-4.7
+Gain21=-8.7
+Gain22=-14.5
+Gain24=32.2
+[Qualities3]
+Quality1=16.859
+Quality8=8.624
+Quality17=6.679
+Quality20=18.282
+Quality21=15.46
+Quality22=13
+Quality24=13
+[Filters3]
+Filter17=17
+Filter20=7
+Filter22=13
+Filter24=10
+[Disabled3]
+Disabled24=1
+[General]
+Spatial Setup=0
+Reverse when=1
+Upmix Way=0
+Downmix Way=1
+Fake Stereo Delay=5.9
+Fake Stereo Frequency=4126
+Effects when=1
+Bass Gain=12.8
+Treble Frequency=9379
+Stereo Expanding=28.6
+Delay Unit1=1
+Delay Unit2=1
+GraphicEQ2=1
+GraphicEQ3=1

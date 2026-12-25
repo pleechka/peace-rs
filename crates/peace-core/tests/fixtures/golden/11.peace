@@ -1,0 +1,127 @@
+[Surround]
+Surround On=1
+Surround Way=0
+Center Delay 5=17.2
+Center Delay 6=3.7
+Center Delay 7=1.6
+Side Delay 3=12.3
+Side Delay 4=3
+Side Delay 5=4.1
+Side Delay 8=18.2
+Rear Delay 1=14.1
+Rear Delay 2=14.2
+Rear Delay 3=15.2
+Rear Delay 4=19.6
+Rear Delay 7=4.3
+Front Width=0.74
+Rear Level=0.01
+Crossover 1=1882
+Crossover 2=5529
+Front Delay=5.9
+Bass Frequency=479
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=rc
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=V1=L+R
+SpeakerName1=x
+SpeakerId2=2
+SpeakerTargets2=rc
+SpeakerName2=x
+[Frequencies]
+Frequency3=622.6
+Frequency4=18169
+Frequency16=11651
+Frequency18=20726
+Frequency19=748.49
+Frequency23=858.05
+Frequency26=161.71
+Frequency31=17274
+[Gains]
+Gain4=8.4
+Gain16=18.9
+Gain18=-23.7
+Gain23=3
+Gain26=-18.1
+[Qualities]
+Quality3=7
+Quality16=2.93
+Quality18=8.783
+Quality19=14.387
+Quality26=18.729
+[Filters]
+Filter3=10
+[Disabled]
+[Frequencies1]
+Frequency1=15574
+Frequency2=457.44
+Frequency4=234.2
+Frequency8=22027
+Frequency9=19098
+Frequency11=232.18
+Frequency13=9130
+Frequency15=561.72
+Frequency25=7009
+Frequency27=781.57
+[Gains1]
+Gain1=30.6
+Gain4=31.2
+Gain8=6.9
+Gain9=14
+Gain11=-30.8
+Gain13=-30
+Gain27=-24
+[Qualities1]
+Quality1=7.551
+Quality4=6.021
+Quality9=6.109
+Quality11=4.939
+Quality13=1.635
+Quality15=16.254
+Quality25=18.751
+Quality27=15.277
+[Filters1]
+Filter1=4
+Filter4=14
+[Disabled1]
+[Frequencies2]
+Frequency3=500.61
+Frequency7=653.66
+Frequency9=329.61
+Frequency16=8307
+Frequency27=20446
+Frequency30=19794
+[Gains2]
+Gain3=13
+Gain7=17.5
+Gain27=9.2
+Gain30=-3.3
+[Qualities2]
+Quality3=18.336
+Quality7=15.204
+Quality9=8.493
+Quality16=0.896
+Quality27=0.349
+Quality30=14.231
+[Filters2]
+Filter9=17
+[Disabled2]
+Disabled30=1
+[General]
+Dampen Left=0.42
+Spatial Balance=0.15
+Spatial Setup=0
+Upmix Way=1
+Echo Delay=689.7
+Fake Stereo=1
+Fake Stereo Frequency=1049
+Stereo Shift=13.3
+Spatial Shift=0.7
+Muting=SUB RL RR
+Effects when=1
+Bass Frequency=235
+Treble Frequency=5355
+Delay Unit=1
+PreAmp2=-2.8
+Off2=1

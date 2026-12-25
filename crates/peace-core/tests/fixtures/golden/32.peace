@@ -1,0 +1,140 @@
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=L
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=L
+SpeakerName1=x
+SpeakerId2=2
+SpeakerTargets2=L R
+SpeakerName2=x
+[Frequencies]
+Frequency2=4594
+Frequency6=808.01
+Frequency7=727.38
+Frequency9=884.98
+Frequency11=4289
+Frequency14=504.12
+Frequency18=74.73
+Frequency26=366.12
+Frequency28=16716
+Frequency31=18226
+[Gains]
+Gain2=8.3
+Gain6=6.9
+Gain7=-21.5
+Gain9=8.1
+Gain11=8.6
+Gain14=-16.1
+Gain18=34.7
+Gain26=31.9
+[Qualities]
+Quality2=12.806
+Quality6=19.102
+Quality7=11.144
+Quality9=2.861
+Quality11=12.647
+Quality14=3
+Quality26=17.605
+Quality28=16.321
+Quality31=15.193
+[Filters]
+Filter2=5
+Filter6=1
+Filter7=17
+Filter11=9
+Filter14=13
+[Disabled]
+Disabled14=1
+[Frequencies1]
+Frequency1=1312
+Frequency6=31.49
+Frequency10=4558
+Frequency11=4435
+Frequency20=106.73
+Frequency24=269.48
+Frequency27=463
+Frequency30=8929
+Frequency31=3798
+[Gains1]
+Gain1=-19.5
+Gain6=16
+Gain10=7.1
+Gain11=-30.9
+Gain20=10.7
+Gain27=-13.5
+Gain30=-23.8
+Gain31=34.7
+[Qualities1]
+Quality6=19.929
+Quality11=3.607
+Quality24=16.535
+Quality27=18.202
+Quality30=19.159
+Quality31=11.908
+[Filters1]
+Filter10=5
+Filter24=14
+Filter27=16
+Filter31=7
+[Disabled1]
+Disabled11=1
+[Frequencies2]
+Frequency2=18510
+Frequency4=18650
+Frequency6=5261
+Frequency7=266.06
+Frequency9=1063
+Frequency12=180.4
+Frequency14=336.82
+Frequency15=12360
+Frequency17=9229
+Frequency18=381.82
+Frequency26=15929
+Frequency30=467.31
+Frequency31=889.77
+[Gains2]
+Gain2=12.1
+Gain4=20.9
+Gain14=7.5
+Gain15=-23.1
+Gain17=-28.2
+Gain18=5.6
+Gain26=-25.9
+Gain30=8.5
+[Qualities2]
+Quality2=8.617
+Quality4=4.557
+Quality6=2.276
+Quality7=14.21
+Quality9=3.663
+Quality12=2.074
+Quality14=1.855
+Quality15=9.995
+Quality17=2.135
+Quality18=15.711
+Quality26=10.411
+Quality30=2.173
+[Filters2]
+Filter2=7
+Filter4=3
+[Disabled2]
+[General]
+Crossfeed=0.34
+Dampen Left=0.06
+Spatial Balance=0.34
+Stereo Amplifying=1.77
+Spatial Setup=1
+Reverse=1
+Reverse when=0
+Fake Stereo Delay=33.8
+Fake Stereo Frequency=345
+Muting=SUB RL RR
+Bass Frequency=134
+Treble Frequency=9053
+PreAmp=-19.9
+Delay Unit=1
+PreAmp1=-12.6
+Delay Unit1=1
+PreAmp2=-24.6
+GraphicEQ2=1

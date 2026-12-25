@@ -1,0 +1,90 @@
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=SUB
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=rc
+SpeakerName1=x
+[Frequencies]
+Frequency3=211.49
+Frequency6=8593
+Frequency8=10781
+Frequency14=18625
+Frequency17=22991
+Frequency21=2606
+Frequency22=193.29
+Frequency29=32.89
+Frequency30=8782
+Frequency31=371.88
+[Gains]
+Gain3=-21.2
+Gain6=-15.5
+Gain8=-1.7
+Gain14=-26.2
+Gain17=4.3
+Gain21=-4.9
+Gain22=10.2
+Gain31=15
+[Qualities]
+Quality6=17.535
+Quality8=2
+Quality14=3.426
+Quality17=9.016
+Quality21=16.658
+Quality22=15.654
+Quality29=8.963
+Quality30=3.786
+Quality31=15.039
+[Filters]
+Filter8=12
+Filter14=9
+Filter22=14
+[Disabled]
+Disabled30=1
+[Frequencies1]
+Frequency7=66.87
+Frequency12=1424
+Frequency14=2693
+Frequency21=699.41
+Frequency22=420.58
+Frequency23=868.73
+Frequency24=66.82
+Frequency25=12583
+Frequency27=82.16
+Frequency31=553.64
+[Gains1]
+Gain7=-15.5
+Gain12=-33.1
+Gain21=33.3
+Gain22=14.5
+Gain23=2.5
+Gain24=33.3
+Gain25=-2.6
+Gain27=25.6
+[Qualities1]
+Quality12=14
+Quality14=0.897
+Quality21=14.011
+Quality22=5.904
+Quality23=17.052
+Quality24=11.67
+Quality27=13.647
+[Filters1]
+Filter7=14
+Filter12=12
+Filter14=17
+[Disabled1]
+[General]
+Dampen Left=0.87
+Stereo Balance=-0.37
+Reverse when=0
+Upmix Way=1
+Downmix Way=1
+Fake Stereo Frequency=2811
+Channels Delay=35
+Effects when=1
+Bass Frequency=95
+PreAmp=5.3
+Delay=26.5
+Delay1=16.9
+Delay Unit1=1

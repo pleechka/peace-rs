@@ -1,0 +1,44 @@
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=L R
+SpeakerName0=x
+[Frequencies]
+Frequency1=369.5
+Frequency7=3663
+Frequency11=5400
+Frequency13=569.42
+Frequency26=52.16
+Frequency28=91.02
+Frequency30=4357
+[Gains]
+Gain7=-16.2
+Gain11=-24.4
+Gain26=5.1
+Gain28=0.1
+Gain30=-8.9
+[Qualities]
+Quality1=0.43
+Quality7=15.351
+Quality13=5.983
+Quality26=19.421
+Quality28=7.246
+Quality30=17.851
+[Filters]
+Filter30=4
+[Disabled]
+[General]
+Dampen Left=0.57
+Spatial Balance=-0.11
+Spatial Setup=0
+Upmix Way=1
+Downmix Way=1
+Echo Count=1
+Echo Delay=622.1
+Fake Stereo=1
+Fake Stereo Delay=15.3
+Muting Type=1
+Effects when=1
+Bass Gain=12.2
+Bass Frequency=271
+Mixing Stage=1
+Delay=16.4

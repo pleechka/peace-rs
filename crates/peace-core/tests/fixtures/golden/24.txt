@@ -1,0 +1,112 @@
+Device: all
+Copy: MUP=0.5*L+0.5*R
+Copy: C=MUP
+Copy: RL=L
+Copy: RR=R
+Copy: SL=L
+Copy: SR=R
+Channel: SL SR
+Delay: 2.78 ms
+Channel: L R C SUB
+Delay: 5.57 ms
+Stage: pre-mix
+Channel: all
+Preamp: -30 dB
+Filter 4: ON PK Fc 20352 Hz Gain -0.2 dB Q 3.173
+Filter 6: ON PK Fc 10225 Hz Gain 28 dB Q 17.093
+Filter 8: ON PK Fc 22050 Hz Gain 10.8 dB Q 1.41
+Filter 9: ON PK Fc 288.94 Hz Gain -19.2 dB Q 19.395
+Filter 10: ON PK Fc 175.55 Hz Gain -0.9 dB Q 4.444
+Filter 14: ON PK Fc 694.58 Hz Gain 7.8 dB Q 1.41
+Filter 15: ON HS Fc 21105 Hz Gain 15.2 dB
+Filter 20: ON PK Fc 798.47 Hz Gain 1.9 dB Q 11.062
+Filter 24: ON PK Fc 376.87 Hz Gain -1.1 dB Q 10.212
+Filter 27: ON PK Fc 1442 Hz Gain -5.7 dB Q 1.41
+Filter 30: ON PK Fc 640.5 Hz Gain -19 dB Q 8.769
+Channel: L
+Preamp: 8.5 dB
+Filter 7: ON PK Fc 700.5 Hz Gain 26.2 dB Q 1.41
+Filter 18: ON PK Fc 8300 Hz Gain 30 dB Q 1.41
+Filter 26: ON PK Fc 769.06 Hz Gain -24 dB Q 4.376
+Filter 29: ON LS Fc 645.54 Hz Gain -30 dB Q 1.41
+Channel: R
+Preamp: 8 dB
+Filter 1: ON LS Fc 898.1 Hz Gain 25.8 dB
+Filter 7: ON LPQ Fc 5847 Hz Q 0.5
+Filter 7: ON LPQ Fc 5847 Hz Q 0.545987
+Filter 7: ON LPQ Fc 5847 Hz Q 0.545987
+Filter 7: ON LPQ Fc 5847 Hz Q 0.679603
+Filter 7: ON LPQ Fc 5847 Hz Q 0.679603
+Filter 7: ON LPQ Fc 5847 Hz Q 1.050536
+Filter 7: ON LPQ Fc 5847 Hz Q 1.050536
+Filter 7: ON LPQ Fc 5847 Hz Q 3.037767
+Filter 7: ON LPQ Fc 5847 Hz Q 3.037767
+Filter 9: ON PK Fc 747 Hz Gain -7.8 dB Q 1.41
+Filter 12: ON PK Fc 427.93 Hz Gain 30 dB Q 4.869
+Filter 18: ON PK Fc 5839 Hz Gain -16.3 dB Q 7.707
+Filter 20: ON PK Fc 8193 Hz Gain -8.4 dB Q 18.318
+Filter 24: ON LPQ Fc 304.89 Hz Q 0.506233
+Filter 24: ON LPQ Fc 304.89 Hz Q 0.506233
+Filter 24: ON LPQ Fc 304.89 Hz Q 0.561163
+Filter 24: ON LPQ Fc 304.89 Hz Q 0.561163
+Filter 24: ON LPQ Fc 304.89 Hz Q 0.707107
+Filter 24: ON LPQ Fc 304.89 Hz Q 0.707107
+Filter 24: ON LPQ Fc 304.89 Hz Q 1.101345
+Filter 24: ON LPQ Fc 304.89 Hz Q 1.101345
+Filter 24: ON LPQ Fc 304.89 Hz Q 3.196227
+Filter 24: ON LPQ Fc 304.89 Hz Q 3.196227
+Channel: C
+Filter 1: ON PK Fc 13331 Hz Gain -26.8 dB Q 19.778
+Filter 2: ON HPQ Fc 6699 Hz Q 0.5
+Filter 2: ON HPQ Fc 6699 Hz Q 0.530639
+Filter 2: ON HPQ Fc 6699 Hz Q 0.530639
+Filter 2: ON HPQ Fc 6699 Hz Q 0.612018
+Filter 2: ON HPQ Fc 6699 Hz Q 0.612018
+Filter 2: ON HPQ Fc 6699 Hz Q 0.792283
+Filter 2: ON HPQ Fc 6699 Hz Q 0.792283
+Filter 2: ON HPQ Fc 6699 Hz Q 1.255017
+Filter 2: ON HPQ Fc 6699 Hz Q 1.255017
+Filter 2: ON HPQ Fc 6699 Hz Q 3.671971
+Filter 2: ON HPQ Fc 6699 Hz Q 3.671971
+Filter 8: ON AP Fc 13820 Hz Q 0.837
+Filter 9: ON HS Fc 300.41 Hz Gain 4.9 dB Q 1.41
+Filter 11: ON PK Fc 423.22 Hz Gain -22.5 dB Q 1.41
+Filter 31: ON PK Fc 11205 Hz Gain -22.9 dB Q 9.39
+Channel: SUB
+GraphicEQ: 109.9 -8.3; 853.13 -30; 589.35 0; 379.07 -14.2; 177.43 -10.7; 276.76 4.6; 485.35 0; 269.82 5.3; 604.17 26.6
+Channel: RL
+Preamp: 30 dB
+Filter 1: ON LPQ Fc 46.47 Hz Q 15.017
+Filter 4: ON LS Fc 357.63 Hz Gain -25.9 dB Q 10.351
+Filter 8: ON HPQ Fc 885.44 Hz Q 0.5
+Filter 9: ON PK Fc 758.86 Hz Gain -8.5 dB Q 10.656
+Filter 18: ON LPQ Fc 11325 Hz Q 0.534750
+Filter 18: ON LPQ Fc 11325 Hz Q 0.534750
+Filter 18: ON LPQ Fc 11325 Hz Q 0.754008
+Filter 18: ON LPQ Fc 11325 Hz Q 0.754008
+Filter 18: ON LPQ Fc 11325 Hz Q 2.089291
+Filter 18: ON LPQ Fc 11325 Hz Q 2.089291
+Filter 19: ON PK Fc 899.72 Hz Gain -30 dB Q 7.395
+Filter 21: ON HPQ Fc 5750 Hz Q 1.000000
+Filter 28: ON HS Fc 11019 Hz Gain -23.4 dB
+Filter 30: ON NO Fc 203.1 Hz Q 0.888
+Channel: RR
+Preamp: -16.7 dB
+Filter 2: ON PK Fc 312.34 Hz Gain -1.8 dB Q 3.593
+Filter 5: ON BP Fc 282.68 Hz Q 1.41
+Filter 18: ON PK Fc 100.58 Hz Gain 11.8 dB Q 2.545
+Filter 19: ON PK Fc 16590 Hz Gain -30 dB Q 9.445
+Filter 20: ON PK Fc 19640 Hz Gain -2.4 dB Q 15.817
+Channel: SL
+Delay: 7.7 ms
+Filter 14: ON PK Fc 1540 Hz Gain -18 dB Q 13.887
+Filter 20: ON PK Fc 786.71 Hz Gain 22.2 dB Q 5.413
+Filter 30: ON PK Fc 339.98 Hz Gain 8.5 dB Q 13.193
+Copy: R=0.26*L+0.74*R
+Copy: L=0.48*L
+Copy: RR=0.26*RL+0.74*RR
+Copy: RL=0.48*RL
+Copy: SR=0.26*SL+0.74*SR
+Copy: SL=0.48*SL
+Copy: L=0.314*L+0.222*C+0.031*SUB+0.268*RL+0.164*RR
+Copy: R=0.314*R+0.222*C+0.031*SUB+0.268*RR+0.164*RL

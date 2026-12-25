@@ -1,0 +1,29 @@
+Device: all
+Copy: VR=1.000*L
+Copy: R=VR
+Copy: SWAPL=L
+Copy: SWAPR=R
+Copy: L=RL
+Copy: R=RR
+Copy: RL=SWAPL
+Copy: RR=SWAPR
+Copy: L=0.350*L+0.157*C+0.022*SUB+0.210*RL+0.261*SL
+Copy: R=0.350*R+0.157*C+0.022*SUB+0.210*RR+0.261*SR
+Copy: V1=L+R
+Channel: V1
+Delay: 26.5 samples
+GraphicEQ: 255.28 6.8; 12862 18.4; 517.09 13.3; 277.76 0; 248.48 13.8; 1536 0; 6440 0; 304.77 -22.5; 470.55 23.4; 161.55 -21.6; 16387 30
+Copy: V1=L+R
+Channel: V1
+Preamp: -30 dB
+Filter 3: ON PK Fc 810.27 Hz Gain 14.1 dB Q 11.812
+Filter 5: ON HS Fc 10122 Hz Gain -3.5 dB
+Filter 8: ON HPQ Fc 18249 Hz Q 0.506233
+Filter 8: ON HPQ Fc 18249 Hz Q 0.561163
+Filter 8: ON HPQ Fc 18249 Hz Q 0.707107
+Filter 8: ON HPQ Fc 18249 Hz Q 1.101345
+Filter 8: ON HPQ Fc 18249 Hz Q 3.196227
+Filter 10: ON HSC Fc 20932 Hz Gain 21 dB Q 13.057
+Filter 20: ON PK Fc 47.99 Hz Gain -13.7 dB Q 15.011
+Filter 21: ON PK Fc 21961 Hz Gain -23.8 dB Q 8.637
+Filter 27: ON PK Fc 45.1 Hz Gain -20.3 dB Q 18.674

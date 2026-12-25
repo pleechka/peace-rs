@@ -1,0 +1,397 @@
+[Surround]
+Surround On=1
+Surround Way=1
+Center Delay 5=6.2
+Center Delay 6=6.1
+Center Delay 7=12.4
+Center Delay 8=4.9
+Side Delay 1=17.3
+Side Delay 2=5.4
+Side Delay 3=15.3
+Side Delay 4=18.7
+Side Delay 7=17.1
+Side Delay 8=6
+Rear Delay 2=18.6
+Rear Delay 3=14.3
+Rear Delay 4=8.5
+Rear Delay 5=3.5
+Rear Delay 8=3.8
+Side Level=1.52
+Subwoofer Level=0.86
+Crossover 1=4505
+Crossover 4=2384
+Crossover 5=5775
+Front Delay=6.8
+Bass Frequency=160
+[Upmix]
+Upmix On=1
+Upmix Way=0
+Upmix Speakers=5
+Upmix Bass Redirect=0.4
+Upmix Front Rear=1.37
+Upmix Left Right=-0.39
+[Frequencies]
+Frequency1=579.7
+Frequency4=21592
+Frequency9=7742
+Frequency11=641.47
+Frequency13=5628
+Frequency23=681.42
+Frequency24=643.71
+Frequency26=321.09
+[Gains]
+Gain1=-16.4
+Gain4=34.7
+Gain9=-26.7
+Gain11=-25.6
+Gain13=1
+Gain23=-12.8
+Gain24=28.1
+Gain26=26.3
+[Qualities]
+Quality1=8
+Quality4=17.107
+Quality9=14.528
+Quality11=5
+Quality13=10.654
+Quality23=8.595
+Quality24=8.563
+Quality26=10.448
+[Filters]
+Filter1=13
+Filter11=13
+Filter13=1
+[Disabled]
+[Frequencies1]
+Frequency1=7512
+Frequency6=4294
+Frequency7=724.42
+Frequency10=839.29
+Frequency14=665.89
+Frequency15=532.98
+Frequency18=152.1
+Frequency20=92.69
+Frequency21=487.61
+Frequency22=539.39
+Frequency26=21132
+[Gains1]
+Gain1=-20.4
+Gain7=30.4
+Gain10=8.6
+Gain14=0.6
+Gain15=8.4
+Gain18=31.6
+Gain21=-10.7
+Gain22=-14.5
+Gain26=-2.2
+[Qualities1]
+Quality1=19.411
+Quality6=19.993
+Quality7=0.529
+Quality10=9
+Quality14=1.934
+Quality15=17.711
+Quality18=1.035
+Quality20=14.57
+Quality21=12.913
+[Filters1]
+Filter6=3
+Filter14=17
+Filter15=1
+[Disabled1]
+Disabled7=1
+[Frequencies2]
+Frequency4=17368
+Frequency6=147.81
+Frequency8=444.14
+Frequency14=430.43
+Frequency17=10382
+Frequency20=296.98
+Frequency22=865
+[Gains2]
+Gain4=-11.9
+Gain6=23.9
+Gain8=2.8
+Gain14=12.2
+Gain20=-9.3
+[Qualities2]
+Quality4=7.012
+Quality17=19.904
+Quality22=18
+[Filters2]
+Filter4=16
+Filter6=5
+Filter20=8
+Filter22=10
+[Disabled2]
+[Frequencies3]
+Frequency2=42.35
+Frequency3=828.64
+Frequency8=693.13
+Frequency13=781.34
+Frequency14=580.15
+Frequency24=750.72
+Frequency28=4145
+[Gains3]
+Gain2=-14
+Gain8=-30.7
+Gain13=-19.4
+Gain14=-14.6
+Gain24=-27.6
+Gain28=-7.9
+[Qualities3]
+Quality3=8
+Quality8=17.408
+Quality13=3.154
+Quality14=19.145
+Quality24=18.254
+Quality28=1.28
+[Filters3]
+Filter3=13
+Filter14=4
+Filter24=1
+[Disabled3]
+[Frequencies4]
+Frequency3=897.82
+Frequency9=19631
+Frequency11=10490
+Frequency12=19073
+Frequency15=10628
+Frequency16=3233
+Frequency18=7909
+Frequency21=19829
+Frequency22=470.06
+Frequency26=21500
+Frequency30=634.04
+Frequency31=418.45
+[Gains4]
+Gain3=2.7
+Gain9=25
+Gain11=-23.9
+Gain12=6.5
+Gain15=17.9
+Gain16=-21
+Gain18=-16.6
+Gain21=-14.3
+Gain22=11.6
+Gain26=-26.5
+Gain30=16.6
+Gain31=-14.9
+[Qualities4]
+Quality3=14.739
+Quality9=17.345
+Quality11=15.475
+Quality12=12.107
+Quality15=15.068
+Quality16=0.284
+Quality18=6.067
+Quality21=8.103
+Quality26=11.346
+Quality30=19.52
+Quality31=6.422
+[Filters4]
+Filter3=2
+Filter11=9
+Filter16=15
+Filter18=15
+Filter22=4
+Filter31=16
+[Disabled4]
+[Frequencies5]
+Frequency2=538.29
+Frequency4=494.33
+Frequency8=6606
+Frequency11=20.09
+Frequency13=680.57
+Frequency14=320.48
+Frequency15=197.53
+Frequency16=356.97
+Frequency18=1268
+Frequency22=22948
+Frequency24=230.61
+Frequency25=447.69
+Frequency30=18266
+[Gains5]
+Gain2=-16
+Gain4=-5.8
+Gain11=11.6
+Gain13=13.8
+Gain14=29.4
+Gain15=-8.4
+Gain16=-14.9
+Gain18=23.3
+Gain22=23.9
+Gain24=31.2
+Gain30=21.7
+[Qualities5]
+Quality2=4
+Quality4=16.644
+Quality11=13.675
+Quality13=8.297
+Quality14=1.412
+Quality15=17
+Quality16=11.431
+Quality18=4.348
+Quality25=0.422
+[Filters5]
+Filter2=11
+Filter8=16
+Filter11=15
+Filter15=13
+Filter16=15
+Filter18=9
+[Disabled5]
+Disabled30=1
+[Frequencies6]
+Frequency1=51.41
+Frequency2=830.16
+Frequency8=300.67
+Frequency9=5258
+Frequency11=1771
+Frequency14=11312
+Frequency17=519.97
+Frequency20=507.76
+Frequency21=6724
+Frequency24=22177
+Frequency28=455.05
+Frequency30=670.6
+Frequency31=10943
+[Gains6]
+Gain1=2.4
+Gain2=10
+Gain8=-9.2
+Gain11=-16.3
+Gain17=-8.3
+Gain20=33.6
+Gain21=21.6
+Gain24=13.9
+Gain28=4.6
+Gain30=-34.6
+Gain31=1.9
+[Qualities6]
+Quality1=12.659
+Quality8=8.932
+Quality14=13.067
+Quality20=1.517
+Quality21=12
+Quality24=11.202
+Quality28=6.766
+Quality30=0.42
+Quality31=2.69
+[Filters6]
+Filter14=8
+Filter20=3
+Filter21=13
+Filter31=8
+[Disabled6]
+[Frequencies7]
+Frequency3=13160
+Frequency4=561.69
+Frequency8=449.56
+Frequency9=16724
+Frequency10=12520
+Frequency11=891.08
+Frequency13=334.96
+Frequency19=794.47
+Frequency22=614.13
+Frequency23=12807
+Frequency26=6102
+Frequency28=444.22
+Frequency30=130.77
+[Gains7]
+Gain4=-1.6
+Gain8=-18.3
+Gain9=33.8
+Gain10=-17.3
+Gain11=-9.9
+Gain13=0.8
+Gain19=-22.4
+Gain22=-33.5
+Gain23=10
+Gain26=-16.3
+Gain28=5.7
+Gain30=-0.8
+[Qualities7]
+Quality3=5.427
+Quality4=7.899
+Quality8=22
+Quality11=19.24
+Quality19=5.067
+Quality22=14.809
+Quality23=18.573
+Quality26=3.727
+Quality28=16.247
+Quality30=5.796
+[Filters7]
+Filter3=7
+Filter8=11
+Filter9=9
+Filter13=9
+Filter23=14
+Filter30=9
+[Disabled7]
+[Frequencies8]
+Frequency1=344.83
+Frequency4=334.01
+Frequency6=1669
+Frequency7=13079
+Frequency10=668.48
+Frequency17=21294
+Frequency20=3541
+Frequency24=14613
+Frequency26=751.64
+Frequency27=21726
+Frequency28=139.99
+Frequency29=19583
+Frequency31=872
+[Gains8]
+Gain1=5.9
+Gain4=33.8
+Gain6=33.1
+Gain7=-26.1
+Gain10=-4.8
+Gain17=28
+Gain20=0.6
+Gain24=20.7
+Gain26=30.5
+Gain27=3
+Gain28=-10.8
+Gain29=23
+Gain31=29.9
+[Qualities8]
+Quality1=1.916
+Quality6=18.869
+Quality7=9
+Quality10=13.261
+Quality17=15.644
+Quality20=5.65
+Quality24=7.505
+Quality26=14.277
+Quality28=1.691
+Quality31=4.088
+[Filters8]
+Filter7=11
+Filter27=4
+[Disabled8]
+[General]
+Stereo Amplifying=1.22
+Downmix Way=1
+Echo Delay=276.5
+Fake Stereo Delay=9.2
+Channels Delay=43
+Muting Type=1
+Effects when=1
+Bass Frequency=299
+Bass Target=1
+Treble Frequency=4968
+GraphicEQ=1
+PreAmp1=-37.3
+Delay Unit1=1
+PreAmp2=-16.6
+Delay2=15.2
+PreAmp4=38.3
+Delay5=5.8
+Delay6=13.4
+PreAmp7=15.1
+Delay Unit7=1
+Delay8=19.1

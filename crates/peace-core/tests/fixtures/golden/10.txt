@@ -1,0 +1,212 @@
+Device: all
+Channel: all
+Filter 8: ON PK Fc 22050 Hz Gain -1.4 dB Q 10.466
+Filter 10: ON PK Fc 14452 Hz Gain 30 dB Q 4.649
+Filter 12: ON PK Fc 196.11 Hz Gain -26.6 dB Q 1.41
+Filter 18: ON PK Fc 700.85 Hz Gain -23.3 dB Q 9.576
+Filter 22: ON PK Fc 261.44 Hz Gain 10.2 dB Q 18.793
+Filter 31: ON PK Fc 21963 Hz Gain 19.7 dB Q 1.41
+Channel: L
+Filter 5: ON PK Fc 592.07 Hz Gain -0.5 dB Q 1.41
+Filter 7: ON PK Fc 560.8 Hz Gain 6.9 dB Q 7.83
+Filter 13: ON HS Fc 9641 Hz Gain 5.4 dB
+Filter 14: ON NO Fc 671.44 Hz Q 2.74
+Filter 19: ON PK Fc 453.89 Hz Gain 18.9 dB Q 1.41
+Filter 20: ON HPQ Fc 389.57 Hz Q 2.341
+Filter 22: ON PK Fc 325.38 Hz Gain 4 dB Q 1.41
+Filter 27: ON PK Fc 5937 Hz Gain 23 dB Q 7.1
+Channel: R
+Preamp: 4.5 dB
+GraphicEQ: 16788 0; 14356 0; 825.73 30; 5979 6.7; 3972 21.9; 20968 13.6; 217.49 -14.2
+Channel: C
+Filter 5: ON PK Fc 18326 Hz Gain -22.6 dB Q 4.319
+Filter 9: ON HS Fc 468.99 Hz Gain 8.5 dB Q 3.682
+Filter 11: ON PK Fc 583.73 Hz Gain -27.8 dB Q 1.41
+Filter 16: ON BP Fc 11601 Hz Q 2.395
+Filter 18: ON NO Fc 511.53 Hz Q 1.41
+Filter 19: ON HS Fc 1246 Hz Gain 5.1 dB
+Filter 22: ON PK Fc 14034 Hz Gain 6.7 dB Q 12.199
+Filter 26: ON PK Fc 254.45 Hz Gain -18.4 dB Q 4.12
+Filter 28: ON NO Fc 598.78 Hz Q 15.927
+Filter 30: ON PK Fc 465.67 Hz Gain -23.7 dB Q 12.126
+Channel: SUB
+Filter 1: ON PK Fc 19992 Hz Gain 12.3 dB Q 15.019
+Filter 4: ON LPQ Fc 22050 Hz Q 14.449
+Filter 7: ON PK Fc 114.96 Hz Gain -7.7 dB Q 18.897
+Filter 12: ON PK Fc 175.42 Hz Gain 15.9 dB Q 0.216
+Filter 22: ON HS Fc 331.45 Hz Gain 1 dB
+Channel: RL
+Filter 2: ON LPQ Fc 640.41 Hz Q 0.501910
+Filter 2: ON LPQ Fc 640.41 Hz Q 0.517638
+Filter 2: ON LPQ Fc 640.41 Hz Q 0.551689
+Filter 2: ON LPQ Fc 640.41 Hz Q 0.610387
+Filter 2: ON LPQ Fc 640.41 Hz Q 0.707107
+Filter 2: ON LPQ Fc 640.41 Hz Q 0.871723
+Filter 2: ON LPQ Fc 640.41 Hz Q 1.183101
+Filter 2: ON LPQ Fc 640.41 Hz Q 1.931852
+Filter 2: ON LPQ Fc 640.41 Hz Q 5.736857
+Filter 4: ON PK Fc 681.33 Hz Gain -5.1 dB Q 0.569
+Filter 5: ON PK Fc 7938 Hz Gain -30 dB Q 15.261
+Filter 6: ON PK Fc 74.7 Hz Gain 7.1 dB Q 1.936
+Filter 9: ON BP Fc 174.4 Hz Q 19.128
+Filter 10: ON BP Fc 17887 Hz Q 11.086
+Filter 11: ON PK Fc 6051 Hz Gain -9.5 dB Q 19.096
+Filter 15: ON HPQ Fc 5596 Hz Q 0.577350
+Filter 15: ON HPQ Fc 5596 Hz Q 0.577350
+Filter 15: ON HPQ Fc 5596 Hz Q 1.461902
+Filter 15: ON HPQ Fc 5596 Hz Q 1.461902
+Filter 21: ON PK Fc 731.79 Hz Gain 4.4 dB Q 19.518
+Filter 22: ON HPQ Fc 21635 Hz Q 0.508661
+Filter 22: ON HPQ Fc 21635 Hz Q 0.536209
+Filter 22: ON HPQ Fc 21635 Hz Q 0.588085
+Filter 22: ON HPQ Fc 21635 Hz Q 0.676582
+Filter 22: ON HPQ Fc 21635 Hz Q 0.829690
+Filter 22: ON HPQ Fc 21635 Hz Q 1.121734
+Filter 22: ON HPQ Fc 21635 Hz Q 1.827065
+Filter 22: ON HPQ Fc 21635 Hz Q 5.418976
+Filter 31: ON PK Fc 170.18 Hz Gain -15.4 dB Q 7.675
+Channel: RR
+Filter 5: ON PK Fc 277.06 Hz Gain -28 dB Q 10.072
+Filter 11: ON PK Fc 19090 Hz Gain -24.4 dB Q 2.344
+Filter 14: ON PK Fc 125.06 Hz Gain -13.8 dB Q 7.393
+Filter 15: ON LPQ Fc 336.82 Hz Q 1.41
+Filter 20: ON PK Fc 881.57 Hz Gain 9 dB Q 16.353
+Filter 23: ON PK Fc 1737 Hz Gain 25.7 dB Q 14.592
+Filter 26: ON NO Fc 231.85 Hz Q 19.198
+Filter 27: ON PK Fc 777.45 Hz Gain -30 dB Q 7.111
+Channel: SL
+Preamp: 30 dB
+Filter 1: ON PK Fc 570.07 Hz Gain 26.3 dB Q 1.41
+Filter 5: ON PK Fc 712.61 Hz Gain -15.6 dB Q 3.752
+Filter 15: ON HPQ Fc 816.65 Hz Q 12.276
+Filter 17: ON LSC 3.896 dB Fc 13388 Hz Gain 24.6 dB
+Filter 19: ON PK Fc 3245 Hz Gain -2.3 dB Q 1.41
+Filter 20: ON PK Fc 10654 Hz Gain -5.6 dB Q 8.03
+Filter 22: ON HS Fc 19443 Hz Gain 27.7 dB Q 8.492
+Filter 26: ON HPQ Fc 715.37 Hz Q 0.532089
+Filter 26: ON HPQ Fc 715.37 Hz Q 0.652704
+Filter 26: ON HPQ Fc 715.37 Hz Q 1.000000
+Filter 26: ON HPQ Fc 715.37 Hz Q 2.879385
+Filter 31: ON HSC 1.484 dB Fc 610.96 Hz Gain 17.4 dB
+Channel: SR
+Delay: 16.7 samples
+GraphicEQ: 16871 -30; 854.85 -21.5; 17781 -10.1; 876.26 -22.8; 6064 30; 16143 16.9; 12877 7.8
+Copy: RL=0.82*RL+0.18*L
+Copy: RR=0.82*RR+0.18*R
+Copy: C=0.82*C
+Copy: L=0.82*L
+Copy: R=0.82*R
+Channel: All
+Preamp: -4 dB
+Channel: SL SR RL RR C
+Filter: ON HP Fc 5100 Hz
+Delay: 9.3 ms
+Channel: LFE
+Filter: ON LP Fc 5100 Hz
+Delay: 9.3 ms
+Copy: C0=0.5*L+0.5*R
+Copy: SU0=C0
+Copy: CL=L CR=R
+Channel: CL CR
+Filter: ON HP Fc 372 Hz
+Copy: FL0=L+-1.34*CR
+Copy: FR0=R+-1.34*CL
+Copy: SL0=L+-0.4*CR
+Copy: SR0=R+-0.4*CL
+Copy: RL0=L+-0.7*CR
+Copy: RR0=R+-0.7*CL
+Copy: SL1=SL0 SL2=SL0 SL3=SL0 SL4=SL0 SL5=SL0 SL6=SL0 SL7=SL0
+Copy: SR1=SR0 SR2=SR0 SR3=SR0 SR4=SR0 SR5=SR0 SR6=SR0 SR7=SR0
+Copy: RL1=RL0 RL2=RL0 RL3=RL0 RL4=RL0 RL5=RL0 RL6=RL0 RL7=RL0
+Copy: RR1=RR0 RR2=RR0 RR3=RR0 RR4=RR0 RR5=RR0 RR6=RR0 RR7=RR0
+Copy: C1=C0 C2=C0 C3=C0 C4=C0 C5=C0 C6=C0 C7=C0
+Channel: SL0 SR0 RL0 RR0 C0
+Filter: ON LP Fc 4954 Hz
+Filter: ON HP Fc 5100 Hz
+Channel: SL1 SR1 RL1 RR1 C1
+Filter: ON LP Fc 1948 Hz
+Filter: ON HP Fc 4954 Hz
+Channel: SL2 SR2 RL2 RR2 C2
+Filter: ON LP Fc 500 Hz
+Filter: ON HP Fc 1948 Hz
+Channel: SL3 SR3 RL3 RR3 C3
+Filter: ON LP Fc 1000 Hz
+Filter: ON HP Fc 500 Hz
+Channel: SL4 SR4 RL4 RR4 C4
+Filter: ON LP Fc 2000 Hz
+Filter: ON HP Fc 1000 Hz
+Channel: SL5 SR5 RL5 RR5 C5
+Filter: ON LP Fc 4000 Hz
+Filter: ON HP Fc 2000 Hz
+Channel: SL6 SR6 RL6 RR6 C6
+Filter: ON LP Fc 8335 Hz
+Filter: ON HP Fc 4000 Hz
+Channel: SL7 SR7 RL7 RR7 C7
+Filter: ON HP Fc 8335 Hz
+Channel: SU0
+Filter: ON LP Fc 5100 Hz
+Delay: 8 ms
+Channel: FL0 FR0
+Filter: ON HP Fc 5100 Hz
+Delay: 9.3 ms
+Channel: SL0 SR0
+Delay: 11 ms
+Channel: SL1 SR1
+Delay: 10 ms
+Channel: SL2 SR2
+Delay: 15.7 ms
+Channel: SL3 SR3
+Delay: 11 ms
+Channel: SL4 SR4
+Delay: 2.3 ms
+Channel: SL5 SR5
+Delay: 10 ms
+Channel: SL6 SR6
+Delay: 9 ms
+Channel: SL7 SR7
+Delay: 17.5 ms
+Channel: RL0 RR0
+Delay: 15 ms
+Channel: RL1 RR1
+Delay: 14 ms
+Channel: RL2 RR2
+Delay: 11.8 ms
+Channel: RL3 RR3
+Delay: 16 ms
+Channel: RL4 RR4
+Delay: 7.8 ms
+Channel: RL5 RR5
+Delay: 2.2 ms
+Channel: RL6 RR6
+Delay: 11.9 ms
+Channel: RL7 RR7
+Delay: 16 ms
+Channel: C0
+Delay: 17.3 ms
+Channel: C1
+Delay: 16.8 ms
+Channel: C2
+Delay: 10 ms
+Channel: C3
+Delay: 9 ms
+Channel: C4
+Delay: 13.8 ms
+Channel: C5
+Delay: 11 ms
+Channel: C6
+Delay: 14 ms
+Channel: C7
+Delay: 3.8 ms
+Copy: SL0=SL0+SL1+SL2+SL3+SL4+SL5+SL6+SL7
+Copy: SR0=SR0+SR1+SR2+SR3+SR4+SR5+SR6+SR7
+Copy: RL0=RL0+RL1+RL2+RL3+RL4+RL5+RL6+RL7
+Copy: RR0=RR0+RR1+RR2+RR3+RR4+RR5+RR6+RR7
+Copy: C0=C0+C1+C2+C3+C4+C5+C6+C7
+Copy: L=1*FL0
+Copy: R=1*FR0
+Copy: SR=SR+1*SR0
+Copy: SL=SL+1*SL0
+Copy: RL=RL+0.21*RL0  
+Copy: RR=RR+0.21*RR0
+Copy: C=C+1.2*C0
+Copy: LFE=LFE+1*SU0

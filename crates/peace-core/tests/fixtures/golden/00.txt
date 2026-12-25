@@ -1,0 +1,126 @@
+Device: all
+Copy: RL=0.18*RL+0.82*L
+Copy: RR=0.18*RR+0.82*R
+Copy: C=0.18*C
+Copy: L=0.18*L
+Copy: R=0.18*R
+Copy: L=0.222*L+0.157*C+0.022*SUB+0.189*RL+0.116*RR+0.203*SL+0.090*SR
+Copy: R=0.222*R+0.157*C+0.022*SUB+0.189*RR+0.116*RL+0.203*SR+0.090*SL
+Copy: C1=C
+Copy: RC1=RC
+Copy: SUB1=SUB
+Copy: L1=L
+Copy: R1=R
+Copy: SL1=SL
+Copy: SR1=SR
+Copy: RL1=RL
+Copy: RR1=RR
+Copy: C2=C
+Copy: RC2=RC
+Copy: SUB2=SUB
+Copy: L2=L
+Copy: R2=R
+Copy: SL2=SL
+Copy: SR2=SR
+Copy: RL2=RL
+Copy: RR2=RR
+Copy: C3=C
+Copy: RC3=RC
+Copy: SUB3=SUB
+Copy: L3=L
+Copy: R3=R
+Copy: SL3=SL
+Copy: SR3=SR
+Copy: RL3=RL
+Copy: RR3=RR
+Copy: C4=C
+Copy: RC4=RC
+Copy: SUB4=SUB
+Copy: L4=L
+Copy: R4=R
+Copy: SL4=SL
+Copy: SR4=SR
+Copy: RL4=RL
+Copy: RR4=RR
+Copy: C5=C
+Copy: RC5=RC
+Copy: SUB5=SUB
+Copy: L5=L
+Copy: R5=R
+Copy: SL5=SL
+Copy: SR5=SR
+Copy: RL5=RL
+Copy: RR5=RR
+Copy: C6=C
+Copy: RC6=RC
+Copy: SUB6=SUB
+Copy: L6=L
+Copy: R6=R
+Copy: SL6=SL
+Copy: SR6=SR
+Copy: RL6=RL
+Copy: RR6=RR
+Channel: C1 RC1 SUB1 L1 R1 SL1 SR1 RL1 RR1
+Delay: 207.3 ms
+Channel: C2 RC2 SUB2 L2 R2 SL2 SR2 RL2 RR2
+Delay: 414.6 ms
+Channel: C3 RC3 SUB3 L3 R3 SL3 SR3 RL3 RR3
+Delay: 621.9 ms
+Channel: C4 RC4 SUB4 L4 R4 SL4 SR4 RL4 RR4
+Delay: 829.2 ms
+Channel: C5 RC5 SUB5 L5 R5 SL5 SR5 RL5 RR5
+Delay: 1036.5 ms
+Channel: C6 RC6 SUB6 L6 R6 SL6 SR6 RL6 RR6
+Delay: 1243.8 ms
+Copy: C=0.7*C+0.638*C1+0.545*C2+0.431*C3+0.302*C4+0.158*C5+0.002*C6
+Copy: RC=0.7*RC+0.638*RC1+0.545*RC2+0.431*RC3+0.302*RC4+0.158*RC5+0.002*RC6
+Copy: SUB=0.7*SUB+0.638*SUB1+0.545*SUB2+0.431*SUB3+0.302*SUB4+0.158*SUB5+0.002*SUB6
+Copy: L=0.7*L+0.638*L1+0.545*L2+0.431*L3+0.302*L4+0.158*L5+0.002*L6
+Copy: R=0.7*R+0.638*R1+0.545*R2+0.431*R3+0.302*R4+0.158*R5+0.002*R6
+Copy: SL=0.7*SL+0.638*SL1+0.545*SL2+0.431*SL3+0.302*SL4+0.158*SL5+0.002*SL6
+Copy: SR=0.7*SR+0.638*SR1+0.545*SR2+0.431*SR3+0.302*SR4+0.158*SR5+0.002*SR6
+Copy: RL=0.7*RL+0.638*RL1+0.545*RL2+0.431*RL3+0.302*RL4+0.158*RL5+0.002*RL6
+Copy: RR=0.7*RR+0.638*RR1+0.545*RR2+0.431*RR3+0.302*RR4+0.158*RR5+0.002*RR6
+Channel: C
+Delay: 33.8 ms
+Channel: RC
+Delay: 0 ms
+Channel: SUB
+Delay: 33.8 ms
+Channel: L
+Delay: 33.8 ms
+Channel: SL
+Delay: 16.9 ms
+Channel: RL
+Delay: 0 ms
+Channel: R
+Delay: 33.8 ms
+Channel: SR
+Delay: 16.9 ms
+Channel: RR
+Delay: 0 ms
+Channel: rc
+Delay: 14.7 samples
+Preamp: 1.7 dB
+Filter 3: ON PK Fc 19161 Hz Gain -30 dB Q 3.842
+Filter 9: ON PK Fc 721.45 Hz Gain 1.9 dB Q 18.006
+Filter 14: ON HS Fc 1073 Hz Gain -15.9 dB Q 4.261
+Filter 17: ON PK Fc 783.91 Hz Gain -3.2 dB Q 16.359
+Filter 26: ON PK Fc 683.65 Hz Gain -1.8 dB Q 0.456
+Filter 29: ON HS Fc 8187 Hz Gain -7.9 dB
+Channel: L
+Filter 2: ON HSC 1.01 dB Fc 757.18 Hz Gain 30 dB
+Filter 3: ON PK Fc 22050 Hz Gain -26.2 dB Q 12.312
+Filter 12: ON LPQ Fc 2150 Hz Q 0.707107
+Filter 15: ON PK Fc 688.02 Hz Gain 3.5 dB Q 1.41
+Filter 19: ON PK Fc 12072 Hz Gain 30 dB Q 4.869
+Filter 26: ON PK Fc 226.97 Hz Gain -14.3 dB Q 1.41
+Filter 29: ON PK Fc 4445 Hz Gain -27 dB Q 2.4
+Channel: R
+Delay: 1.2 ms
+Filter 3: ON PK Fc 2471 Hz Gain -20.5 dB Q 1.066
+Filter 7: ON HS Fc 680.64 Hz Gain 15.6 dB Q 1.41
+Filter 8: ON PK Fc 16173 Hz Gain 22.5 dB Q 15.578
+Filter 14: ON PK Fc 461.26 Hz Gain 12.1 dB Q 8.989
+Filter 17: ON PK Fc 2536 Hz Gain 30 dB Q 5.079
+Filter 19: ON PK Fc 288.95 Hz Gain -14.1 dB Q 16.742

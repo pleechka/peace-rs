@@ -1,0 +1,92 @@
+Preamp: -1 dB
+Channel: L
+Device: all
+Channel: all
+Stage: pre-mix
+If: inputChannelCount == 4
+Copy: MUP=0.5*L+0.5*R
+Copy: C=MUP
+Copy: SUB=MUP
+Copy: RL=3
+Copy: RR=4
+Copy: SL=3
+Copy: SR=4
+Channel: R RR SR
+Delay: 1.11 ms
+Channel: SL SR
+Delay: 2.73 ms
+Channel: RL RR
+Delay: 5.45 ms
+EndIf:
+Stage: post-mix
+Copy: MID=L+R SIDE=R+-1.0*L
+Channel: SIDE
+Filter: ON PK Fc 6671.0 Hz Gain 2.70 dB Q 1.03
+Channel: MID
+Filter: ON PK Fc 6688.0 Hz Gain -6.70 dB Q 1.03
+Copy: L=0.5*MID+-0.5*SIDE
+Copy: R=0.5*MID+0.5*SIDE
+Channel: All
+Filter 3: ON PK Fc 104.22 Hz Gain -30 dB Q 1.41
+Filter 4: ON HPQ Fc 303.55 Hz Q 0.534750
+Filter 4: ON HPQ Fc 303.55 Hz Q 0.534750
+Filter 4: ON HPQ Fc 303.55 Hz Q 0.754008
+Filter 4: ON HPQ Fc 303.55 Hz Q 0.754008
+Filter 4: ON HPQ Fc 303.55 Hz Q 2.089291
+Filter 4: ON HPQ Fc 303.55 Hz Q 2.089291
+Filter 11: ON PK Fc 2074 Hz Gain -13 dB Q 5.335
+Filter 18: ON PK Fc 599.6 Hz Gain -0.3 dB Q 10.373
+Filter 26: ON LPQ Fc 861.07 Hz Q 10.795
+Channel: All
+Filter 1: ON PK Fc 250.65 Hz Gain -30 dB Q 7.061
+Filter 5: ON PK Fc 9859 Hz Gain -30 dB Q 1.41
+Filter 6: ON PK Fc 1597 Hz Gain -30 dB Q 1.41
+Filter 18: ON LPQ Fc 15971 Hz Q 0.503164
+Filter 18: ON LPQ Fc 15971 Hz Q 0.529726
+Filter 18: ON LPQ Fc 15971 Hz Q 0.590511
+Filter 18: ON LPQ Fc 15971 Hz Q 0.707107
+Filter 18: ON LPQ Fc 15971 Hz Q 0.939793
+Filter 18: ON LPQ Fc 15971 Hz Q 1.513871
+Filter 18: ON LPQ Fc 15971 Hz Q 4.465702
+Filter 20: ON LS Fc 18363 Hz Gain -10.9 dB
+Filter 24: ON PK Fc 11489 Hz Gain 20.2 dB Q 14.836
+Filter 25: ON PK Fc 7772 Hz Gain -11.8 dB Q 19.656
+Filter 26: ON PK Fc 3143 Hz Gain 30 dB Q 18.567
+Filter 29: ON PK Fc 819.99 Hz Gain 5.3 dB Q 3.912
+Copy: L=0.60*L+0.40*R
+Copy: R=0.20*R
+Copy: RL=0.60*RL+0.40*RR
+Copy: RR=0.20*RR
+Copy: SL=0.60*SL+0.40*SR
+Copy: SR=0.20*SR
+Copy: M=0.5*L+0.5*R
+Copy: RM=0.5*RL+0.5*RR
+Copy: SM=0.5*SL+0.5*SR
+Copy: L2=M
+Copy: RL2=RM
+Copy: SL2=SM
+Copy: R2=M
+Copy: RR2=RM
+Copy: SR2=SM
+Channel: L2
+Delay: 12.7 ms
+Filter 1: ON HP Fc 3304 Hz
+Channel: RL2
+Delay: 12.7 ms
+Filter 1: ON HP Fc 3304 Hz
+Channel: SL2
+Delay: 12.7 ms
+Filter 1: ON HP Fc 3304 Hz
+Channel: R2
+Filter 1: ON LP Fc 3304 Hz
+Channel: RR2
+Filter 1: ON LP Fc 3304 Hz
+Channel: SR2
+Filter 1: ON LP Fc 3304 Hz
+Copy: L=0.7*M+0.3*L2
+Copy: R=0.7*M+0.3*R2
+Copy: RL=0.7*RM+0.3*RL2
+Copy: RR=0.7*RM+0.3*RR2
+Copy: SL=0.7*SM+0.3*SL2
+Copy: SR=0.7*SM+0.3*SR2
+Include: extra.txt

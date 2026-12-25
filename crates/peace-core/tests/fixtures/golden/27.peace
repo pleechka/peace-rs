@@ -1,0 +1,192 @@
+[Surround]
+Surround On=1
+Surround Way=1
+Center Delay 3=19.1
+Center Delay 4=13.6
+Center Delay 5=9.6
+Center Delay 6=8.4
+Center Delay 7=13.2
+Side Delay 2=16.1
+Side Delay 4=11.9
+Side Delay 5=6.2
+Side Delay 6=8
+Rear Delay 2=19.5
+Rear Delay 3=10.1
+Rear Delay 4=16.6
+Rear Delay 8=10.2
+Rear Width=0.14
+Side Level=0.48
+Center Level=1.47
+Subwoofer Level=0.13
+Crossover Sub=379
+Crossover 2=8171
+Crossover 3=2332
+Crossover 4=7408
+Crossover 5=7184
+Front Delay=11.1
+Bass Frequency=371
+[Midside]
+Midside Gain Mid=-4.3
+Midside Frequency Mid=3640
+Midside Quality Mid=1.07
+Midside Gain Side=10.1
+Midside Frequency Side=7840
+Midside Quality Side=1.07
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=SUB
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=RL RR SL SR
+SpeakerName1=x
+SpeakerId2=2
+SpeakerTargets2=RL RR SL SR
+SpeakerName2=x
+SpeakerId3=3
+SpeakerTargets3=SUB
+SpeakerName3=x
+[Frequencies]
+Frequency3=323.75
+Frequency4=233.23
+Frequency5=637.19
+Frequency7=5796
+Frequency14=784.58
+Frequency16=58.16
+Frequency19=313.32
+Frequency20=183.47
+Frequency28=21.35
+Frequency30=751.56
+[Gains]
+Gain4=-6.7
+Gain5=34
+Gain7=-34.3
+Gain14=14.8
+Gain16=16.8
+Gain19=30.5
+Gain20=22
+Gain30=29.2
+[Qualities]
+Quality3=11.385
+Quality4=9.669
+Quality5=20
+Quality7=9.831
+Quality16=18.871
+Quality19=22
+Quality20=4.142
+Quality28=10.714
+Quality30=6.33
+[Filters]
+Filter3=1
+Filter4=4
+Filter5=12
+Filter14=7
+Filter19=12
+Filter28=2
+Filter30=15
+[Disabled]
+Disabled20=1
+[Frequencies1]
+Frequency4=8774
+Frequency8=445.61
+Frequency10=895
+Frequency12=17430
+Frequency18=427.44
+Frequency19=40.96
+Frequency20=6590
+Frequency23=70.15
+Frequency29=3149
+[Gains1]
+Gain4=12.5
+Gain8=-0.1
+Gain12=-32.5
+Gain18=-23.8
+Gain19=16.8
+Gain20=8.1
+Gain23=0.3
+[Qualities1]
+Quality4=12.778
+Quality8=18.905
+Quality10=18.469
+Quality12=4.497
+Quality18=17
+Quality19=3.695
+Quality20=6.859
+Quality23=4.384
+[Filters1]
+Filter18=12
+Filter29=2
+[Disabled1]
+[Frequencies2]
+Frequency6=615.52
+Frequency12=636.17
+Frequency14=19892
+Frequency20=746
+Frequency24=9459
+Frequency25=96.43
+Frequency28=878.3
+Frequency30=98.25
+[Gains2]
+Gain6=-5.6
+Gain12=-1
+Gain14=18.9
+Gain20=0.6
+Gain24=29
+Gain28=15.6
+Gain30=-17
+[Qualities2]
+Quality6=6.496
+Quality12=3.496
+Quality24=13.501
+Quality25=19.53
+Quality28=1.994
+Quality30=19.701
+[Filters2]
+Filter12=17
+Filter14=6
+Filter30=15
+[Disabled2]
+[Frequencies3]
+Frequency1=639.56
+Frequency5=533.84
+Frequency8=413.54
+Frequency12=729.43
+Frequency13=17923
+Frequency14=22780
+Frequency21=7767
+Frequency24=85
+Frequency30=6135
+[Gains3]
+Gain1=-31.4
+Gain5=32.5
+Gain12=-8.3
+Gain13=6
+Gain14=23.4
+Gain21=-5
+Gain24=0.7
+Gain30=20.4
+[Qualities3]
+Quality1=10.222
+Quality5=5.565
+Quality8=8.199
+Quality12=4.245
+Quality13=17.066
+Quality14=10.8
+Quality21=11.065
+Quality30=5.778
+[Filters3]
+Filter5=5
+Filter8=15
+Filter21=2
+[Disabled3]
+Disabled21=1
+[General]
+Upmix Way=1
+Downmix Way=1
+Echo Delay=87.2
+Fake Stereo Delay=13
+Muting Type=1
+Effects when=1
+Treble Frequency=3348
+Delay1=8
+Delay Unit1=1
+GraphicEQ2=1

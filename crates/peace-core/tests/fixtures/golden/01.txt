@@ -1,0 +1,76 @@
+Device: all
+Stage: pre-mix
+If: inputChannelCount == 2
+Copy: RL=L
+Copy: RR=R
+Channel: RL RR
+Delay: 7.43 ms
+EndIf:
+Stage: post-mix
+Stage: pre-mix
+Channel: RL RR SL SR
+Filter 2: ON PK Fc 22050 Hz Gain -6.5 dB Q 8.51
+Filter 8: ON HSC 13.171 dB Fc 827.67 Hz Gain 9.4 dB
+Filter 11: ON PK Fc 20835 Hz Gain 24.2 dB Q 1.41
+Filter 12: ON PK Fc 548.73 Hz Gain 22.1 dB Q 8.098
+Filter 13: ON LS Fc 638.54 Hz Gain -10.5 dB Q 12.139
+Filter 14: ON HPQ Fc 20327 Hz Q 0.509796
+Filter 14: ON HPQ Fc 20327 Hz Q 0.601345
+Filter 14: ON HPQ Fc 20327 Hz Q 0.899976
+Filter 14: ON HPQ Fc 20327 Hz Q 2.562915
+Filter 24: ON PK Fc 394.77 Hz Gain -24.4 dB Q 1.464
+Filter 27: ON HSC 9.412 dB Fc 16154 Hz Gain -2.3 dB
+Filter 30: ON PK Fc 870.96 Hz Gain 0.7 dB Q 1.09
+Channel: R
+Filter 3: ON PK Fc 362.84 Hz Gain -15.8 dB Q 1.31
+Filter 4: ON LS Fc 8460 Hz Gain -28.6 dB Q 8.312
+Filter 5: ON PK Fc 7017 Hz Gain 9.6 dB Q 17.614
+Filter 11: ON PK Fc 721.75 Hz Gain 13.1 dB Q 13.281
+Filter 20: ON PK Fc 6428 Hz Gain -7.7 dB Q 15.069
+Filter 21: ON PK Fc 1008 Hz Gain 30 dB Q 19.53
+Filter 23: ON PK Fc 497.47 Hz Gain -18 dB Q 18.381
+Filter 24: ON PK Fc 134.38 Hz Gain 30 dB Q 1.41
+Filter 28: ON PK Fc 21379 Hz Gain -10.5 dB Q 1.41
+Filter 30: ON LSC Fc 1172 Hz Gain 4.2 dB Q 1.915
+Copy: L=0.67*L+0.33*R
+Copy: R=0.34*R
+Copy: RL=0.67*RL+0.33*RR
+Copy: RR=0.34*RR
+Copy: SL=0.67*SL+0.33*SR
+Copy: SR=0.34*SR
+Copy: RL=0.98*RL+0.02*L
+Copy: RR=0.98*RR+0.02*R
+Copy: C=0.98*C
+Copy: L=0.98*L
+Copy: R=0.98*R
+Copy: C1=C
+Copy: RC1=RC
+Copy: SUB1=SUB
+Copy: L1=L
+Copy: R1=R
+Copy: SL1=SL
+Copy: SR1=SR
+Copy: RL1=RL
+Copy: RR1=RR
+Copy: C2=C
+Copy: RC2=RC
+Copy: SUB2=SUB
+Copy: L2=L
+Copy: R2=R
+Copy: SL2=SL
+Copy: SR2=SR
+Copy: RL2=RL
+Copy: RR2=RR
+Channel: C1 RC1 SUB1 L1 R1 SL1 SR1 RL1 RR1
+Delay: 500 ms
+Channel: C2 RC2 SUB2 L2 R2 SL2 SR2 RL2 RR2
+Delay: 1000 ms
+Copy: C=0.7*C+0.513*C1+0.234*C2
+Copy: RC=0.7*RC+0.513*RC1+0.234*RC2
+Copy: SUB=0.7*SUB+0.513*SUB1+0.234*SUB2
+Copy: L=0.7*L+0.513*L1+0.234*L2
+Copy: R=0.7*R+0.513*R1+0.234*R2
+Copy: SL=0.7*SL+0.513*SL1+0.234*SL2
+Copy: SR=0.7*SR+0.513*SR1+0.234*SR2
+Copy: RL=0.7*RL+0.513*RL1+0.234*RL2
+Copy: RR=0.7*RR+0.513*RR1+0.234*RR2

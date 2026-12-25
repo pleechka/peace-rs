@@ -1,0 +1,171 @@
+Preamp: -1 dB
+Channel: L
+Device: all
+Channel: all
+Channel: R RR SR
+Delay: 5.71 ms
+Channel: L R C SUB
+Delay: 1.31 ms
+Stage: pre-mix
+Channel: All
+Filter 2: ON NO Fc 4148 Hz Q 8.77
+Filter 13: ON PK Fc 303.47 Hz Gain 30 dB Q 16.982
+Filter 20: ON PK Fc 15598 Hz Gain -0.1 dB Q 16.609
+Filter 31: ON PK Fc 18694 Hz Gain -7.6 dB Q 3.73
+Channel: R
+Filter 2: ON BP Fc 19649 Hz Q 16.457
+Filter 3: ON PK Fc 794.88 Hz Gain 14.8 dB Q 1.41
+Filter 6: ON LSC Fc 111.83 Hz Gain 19.6 dB Q 1.41
+Filter 8: ON AP Fc 368.68 Hz Q 14.26
+Filter 15: ON PK Fc 6757 Hz Gain 24.2 dB Q 18.958
+Filter 16: ON PK Fc 6793 Hz Gain -24.1 dB Q 0.949
+Filter 18: ON PK Fc 18804 Hz Gain -19.1 dB Q 14.525
+Filter 24: ON LSC Fc 814.5 Hz Gain 3.8 dB Q 10.133
+Filter 29: ON PK Fc 10197 Hz Gain -26 dB Q 8.142
+Filter 30: ON PK Fc 22050 Hz Gain -7.3 dB Q 5.14
+Channel: L
+Preamp: -21.3 dB
+Filter 9: ON PK Fc 514.81 Hz Gain -24.8 dB Q 2.378
+Filter 17: ON LSC 11.768 dB Fc 433.39 Hz Gain 27.6 dB
+Filter 21: ON PK Fc 797.99 Hz Gain -16.8 dB Q 17.262
+Filter 23: ON PK Fc 8225 Hz Gain 22.5 dB Q 13.605
+Filter 25: ON PK Fc 7263 Hz Gain 30 dB Q 13.096
+Filter 27: ON PK Fc 10900 Hz Gain -28 dB Q 10.854
+Filter 28: ON HPQ Fc 4079 Hz Q 0.505648
+Filter 28: ON HPQ Fc 4079 Hz Q 0.523246
+Filter 28: ON HPQ Fc 4079 Hz Q 0.554958
+Filter 28: ON HPQ Fc 4079 Hz Q 0.605152
+Filter 28: ON HPQ Fc 4079 Hz Q 0.682080
+Filter 28: ON HPQ Fc 4079 Hz Q 0.801938
+Filter 28: ON HPQ Fc 4079 Hz Q 1.000000
+Filter 28: ON HPQ Fc 4079 Hz Q 1.368584
+Filter 28: ON HPQ Fc 4079 Hz Q 2.246980
+Filter 28: ON HPQ Fc 4079 Hz Q 6.690745
+Filter 31: ON HPQ Fc 12522 Hz Q 0.5
+Copy: R=0.25*L+0.75*R
+Copy: L=0.50*L
+Copy: RR=0.25*RL+0.75*RR
+Copy: RL=0.50*RL
+Copy: SR=0.25*SL+0.75*SR
+Copy: SL=0.50*SL
+Copy: L=0.63*L
+Copy: RL=0.63*RL
+Copy: SL=0.63*SL
+Channel: all
+Preamp: 2.24 dB
+Filter 1: ON HS Fc 6000 Hz Gain -11.2 dB
+Channel: All
+Preamp: -4 dB
+Channel: SL SR RL RR C
+Filter: ON HP Fc 65 Hz
+Delay: 13 ms
+Channel: LFE
+Filter: ON LP Fc 65 Hz
+Delay: 13 ms
+Copy: C0=0.5*L+0.5*R
+Copy: SU0=C0
+Copy: CL=L CR=R
+Channel: CL CR
+Filter: ON HP Fc 269 Hz
+Copy: FL0=L+-0*CR
+Copy: FR0=R+-0*CL
+Copy: SL0=L+-0.61*CR
+Copy: SR0=R+-0.61*CL
+Copy: RL0=L+-1.23*CR
+Copy: RR0=R+-1.23*CL
+Copy: SL1=SL0 SL2=SL0 SL3=SL0 SL4=SL0 SL5=SL0 SL6=SL0 SL7=SL0
+Copy: SR1=SR0 SR2=SR0 SR3=SR0 SR4=SR0 SR5=SR0 SR6=SR0 SR7=SR0
+Copy: RL1=RL0 RL2=RL0 RL3=RL0 RL4=RL0 RL5=RL0 RL6=RL0 RL7=RL0
+Copy: RR1=RR0 RR2=RR0 RR3=RR0 RR4=RR0 RR5=RR0 RR6=RR0 RR7=RR0
+Copy: C1=C0 C2=C0 C3=C0 C4=C0 C5=C0 C6=C0 C7=C0
+Channel: SL0 SR0 RL0 RR0 C0
+Filter: ON LP Fc 125 Hz
+Filter: ON HP Fc 65 Hz
+Channel: SL1 SR1 RL1 RR1 C1
+Filter: ON LP Fc 250 Hz
+Filter: ON HP Fc 125 Hz
+Channel: SL2 SR2 RL2 RR2 C2
+Filter: ON LP Fc 500 Hz
+Filter: ON HP Fc 250 Hz
+Channel: SL3 SR3 RL3 RR3 C3
+Filter: ON LP Fc 1000 Hz
+Filter: ON HP Fc 500 Hz
+Channel: SL4 SR4 RL4 RR4 C4
+Filter: ON LP Fc 2000 Hz
+Filter: ON HP Fc 1000 Hz
+Channel: SL5 SR5 RL5 RR5 C5
+Filter: ON LP Fc 5468 Hz
+Filter: ON HP Fc 2000 Hz
+Channel: SL6 SR6 RL6 RR6 C6
+Filter: ON LP Fc 8000 Hz
+Filter: ON HP Fc 5468 Hz
+Channel: SL7 SR7 RL7 RR7 C7
+Filter: ON HP Fc 8000 Hz
+Channel: SU0
+Filter: ON LP Fc 65 Hz
+Delay: 8 ms
+Channel: FL0 FR0
+Filter: ON HP Fc 65 Hz
+Delay: 13 ms
+Channel: SL0 SR0
+Delay: 11 ms
+Channel: SL1 SR1
+Delay: 1.7 ms
+Channel: SL2 SR2
+Delay: 4.3 ms
+Channel: SL3 SR3
+Delay: 11 ms
+Channel: SL4 SR4
+Delay: 1.2 ms
+Channel: SL5 SR5
+Delay: 19.1 ms
+Channel: SL6 SR6
+Delay: 9 ms
+Channel: SL7 SR7
+Delay: 8 ms
+Channel: RL0 RR0
+Delay: 15 ms
+Channel: RL1 RR1
+Delay: 14 ms
+Channel: RL2 RR2
+Delay: 15 ms
+Channel: RL3 RR3
+Delay: 16 ms
+Channel: RL4 RR4
+Delay: 17 ms
+Channel: RL5 RR5
+Delay: 18 ms
+Channel: RL6 RR6
+Delay: 8.7 ms
+Channel: RL7 RR7
+Delay: 16 ms
+Channel: C0
+Delay: 3.3 ms
+Channel: C1
+Delay: 17.3 ms
+Channel: C2
+Delay: 10 ms
+Channel: C3
+Delay: 9 ms
+Channel: C4
+Delay: 5 ms
+Channel: C5
+Delay: 11 ms
+Channel: C6
+Delay: 6.3 ms
+Channel: C7
+Delay: 14 ms
+Copy: SL0=SL0+SL1+SL2+SL3+SL4+SL5+SL6+SL7
+Copy: SR0=SR0+SR1+SR2+SR3+SR4+SR5+SR6+SR7
+Copy: RL0=RL0+RL1+RL2+RL3+RL4+RL5+RL6+RL7
+Copy: RR0=RR0+RR1+RR2+RR3+RR4+RR5+RR6+RR7
+Copy: C0=C0+C1+C2+C3+C4+C5+C6+C7
+Copy: L=1*FL0
+Copy: R=1*FR0
+Copy: SR=SR+0.08*SR0
+Copy: SL=SL+0.08*SL0
+Copy: RL=RL+0.81*RL0  
+Copy: RR=RR+0.81*RR0
+Copy: C=C+1.2*C0
+Copy: LFE=LFE+1*SU0
+Include: extra.txt

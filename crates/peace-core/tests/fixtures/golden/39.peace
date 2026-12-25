@@ -1,0 +1,109 @@
+[Surround]
+Surround On=1
+Surround Way=1
+Center Delay 1=9
+Center Delay 3=10.3
+Center Delay 4=14.1
+Side Delay 1=14.5
+Side Delay 2=14.6
+Side Delay 6=12.1
+Side Delay 7=2.9
+Side Delay 8=2.1
+Rear Delay 1=19
+Rear Delay 2=7
+Rear Delay 3=6.9
+Rear Delay 4=6.9
+Rear Delay 7=8.7
+Rear Delay 8=15.3
+Front Width=0.15
+Rear Width=0.93
+Rear Level=0.1
+Subwoofer Level=0.57
+Crossover 1=2525
+Crossover 2=2500
+Crossover 4=5137
+Crossover 5=7485
+Crossover 7=2203
+Front Delay=2.4
+Bass Frequency=382
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=R
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=all
+SpeakerName1=x
+[Frequencies]
+Frequency1=8542
+Frequency3=15678
+Frequency7=300.43
+Frequency8=3172
+Frequency13=13700
+Frequency19=13749
+Frequency21=636.7
+Frequency25=10834
+Frequency26=784.94
+Frequency29=17675
+[Gains]
+Gain1=8.7
+Gain3=4.2
+Gain8=31.1
+Gain13=-25.3
+Gain21=26.5
+Gain26=-28.9
+[Qualities]
+Quality1=8.705
+Quality7=16.518
+Quality8=6.233
+Quality13=12.993
+Quality19=14.158
+Quality21=16.924
+Quality25=15.075
+Quality26=3.541
+Quality29=5.243
+[Filters]
+Filter1=17
+Filter3=17
+Filter8=4
+Filter19=1
+[Disabled]
+[Frequencies1]
+Frequency2=21013
+Frequency5=250.64
+Frequency7=703.75
+Frequency8=4958
+Frequency9=6650
+Frequency15=540.76
+Frequency19=359.87
+Frequency21=551.51
+Frequency22=18752
+[Gains1]
+Gain2=33.5
+Gain5=25.6
+Gain7=-33.9
+Gain8=2.7
+Gain9=4.4
+Gain15=16.9
+Gain21=31.4
+[Qualities1]
+Quality2=0.634
+Quality8=11.91
+Quality9=15.003
+Quality15=14.402
+Quality19=11.836
+Quality21=5.247
+Quality22=10.499
+[Filters1]
+Filter2=8
+Filter5=4
+Filter19=1
+[Disabled1]
+[General]
+Spatial Balance=0.04
+Reverse when=0
+Upmix Way=0
+Downmix Way=1
+Echo Delay=164.8
+Fake Stereo Frequency=2729
+Spatial Shift=-18.8
+Bass Frequency=238

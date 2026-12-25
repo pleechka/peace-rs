@@ -1,0 +1,118 @@
+[Surround]
+Surround On=1
+Surround Way=1
+Center Delay 2=8.8
+Center Delay 3=1.2
+Center Delay 7=4.1
+Center Delay 8=9.6
+Side Delay 5=17.6
+Side Delay 6=6.4
+Side Delay 7=2.9
+Side Delay 8=19.5
+Rear Delay 3=16
+Rear Delay 5=3.9
+Front Width=0.34
+Rear Width=0.57
+Subwoofer Level=0.57
+Crossover 2=105
+Crossover 4=2625
+Crossover 5=6718
+Crossover 6=8464
+Crossover 7=4081
+Front Delay=19.8
+Bass Frequency=324
+[Upmix]
+Upmix On=1
+Upmix Way=0
+Upmix Speakers=2
+Upmix Bass Redirect=1.5
+Upmix Front Rear=0.89
+Upmix Left Right=1.01
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=RL RR SL SR
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=RL RR SL SR
+SpeakerName1=x
+[Frequencies]
+Frequency7=18375
+Frequency8=336.51
+Frequency10=185.45
+Frequency17=3387
+Frequency19=343.41
+Frequency21=4380
+Frequency24=5444
+Frequency26=11269
+Frequency28=11989
+Frequency29=649.27
+Frequency30=5384
+[Gains]
+Gain7=-27.6
+Gain8=12.2
+Gain10=22.6
+Gain17=0.6
+Gain19=31.8
+Gain21=-27.6
+Gain24=12.9
+Gain28=26.5
+Gain30=5.8
+[Qualities]
+Quality17=1.535
+Quality19=12.861
+Quality21=18.772
+Quality24=15.828
+Quality26=1.867
+Quality28=14.994
+Quality30=14.977
+[Filters]
+Filter8=6
+Filter19=6
+Filter21=7
+[Disabled]
+Disabled19=1
+[Frequencies1]
+Frequency2=766.74
+Frequency4=21808
+Frequency5=12039
+Frequency7=25.52
+Frequency9=700.53
+Frequency11=16794
+Frequency16=3651
+Frequency23=14699
+Frequency25=6871
+Frequency28=85.38
+[Gains1]
+Gain2=7.8
+Gain4=11.7
+Gain5=26.3
+Gain7=-16.8
+Gain11=9
+Gain16=-10.7
+Gain23=-12.7
+Gain25=-3.5
+Gain28=19.1
+[Qualities1]
+Quality2=8
+Quality4=8.589
+Quality5=5.599
+Quality7=18.458
+Quality11=12.876
+Quality16=9.876
+Quality23=6.459
+Quality25=4.991
+[Filters1]
+Filter2=13
+Filter28=4
+[Disabled1]
+[General]
+Dampen Right=0.84
+Stereo Amplifying=1.56
+Reverse=1
+Upmix Way=0
+Downmix 7.1=1
+Echo Delay=383.1
+Stereo Shift=-18.2
+Bass Gain=1.2
+Treble Gain=4.7
+Off1=1

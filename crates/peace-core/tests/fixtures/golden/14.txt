@@ -1,0 +1,70 @@
+Device: all
+Stage: pre-mix
+Channel: L R
+Delay: 16.4 ms
+Filter 7: ON PK Fc 3663 Hz Gain -16.2 dB Q 15.351
+Filter 11: ON PK Fc 5400 Hz Gain -24.4 dB Q 1.41
+Filter 26: ON PK Fc 52.16 Hz Gain 5.1 dB Q 19.421
+Filter 28: ON PK Fc 91.02 Hz Gain 0.1 dB Q 7.246
+Filter 30: ON LS Fc 4357 Hz Gain -8.9 dB
+Copy: RL=0.78*RL+0.22*L
+Copy: RR=0.78*RR+0.22*R
+Copy: C=0.78*C
+Copy: L=0.78*L
+Copy: R=0.78*R
+Copy: L=0.57*L
+Copy: RL=0.57*RL
+Copy: SL=0.57*SL
+Copy: M=0.5*L+0.5*R
+Copy: RM=0.5*RL+0.5*RR
+Copy: SM=0.5*SL+0.5*SR
+Copy: L2=M
+Copy: RL2=RM
+Copy: SL2=SM
+Copy: R2=M
+Copy: RR2=RM
+Copy: SR2=SM
+Channel: L2
+Delay: 15.3 ms
+Filter 1: ON HP Fc 1000 Hz
+Channel: RL2
+Delay: 15.3 ms
+Filter 1: ON HP Fc 1000 Hz
+Channel: SL2
+Delay: 15.3 ms
+Filter 1: ON HP Fc 1000 Hz
+Channel: R2
+Filter 1: ON LP Fc 1000 Hz
+Channel: RR2
+Filter 1: ON LP Fc 1000 Hz
+Channel: SR2
+Filter 1: ON LP Fc 1000 Hz
+Copy: L=0.7*M+0.3*L2
+Copy: R=0.7*M+0.3*R2
+Copy: RL=0.7*RM+0.3*RL2
+Copy: RR=0.7*RM+0.3*RR2
+Copy: SL=0.7*SM+0.3*SL2
+Copy: SR=0.7*SM+0.3*SR2
+Copy: C1=C
+Copy: RC1=RC
+Copy: SUB1=SUB
+Copy: L1=L
+Copy: R1=R
+Copy: SL1=SL
+Copy: SR1=SR
+Copy: RL1=RL
+Copy: RR1=RR
+Channel: C1 RC1 SUB1 L1 R1 SL1 SR1 RL1 RR1
+Delay: 622.1 ms
+Copy: C=0.7*C+0.326*C1
+Copy: RC=0.7*RC+0.326*RC1
+Copy: SUB=0.7*SUB+0.326*SUB1
+Copy: L=0.7*L+0.326*L1
+Copy: R=0.7*R+0.326*R1
+Copy: SL=0.7*SL+0.326*SL1
+Copy: SR=0.7*SR+0.326*SR1
+Copy: RL=0.7*RL+0.326*RL1
+Copy: RR=0.7*RR+0.326*RR1
+Channel: all
+Preamp: -4.88 dB
+Filter 1: ON LS Fc 271 Hz Gain 12.2 dB

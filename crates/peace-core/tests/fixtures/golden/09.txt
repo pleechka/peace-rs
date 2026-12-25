@@ -1,0 +1,56 @@
+Preamp: -1 dB
+Channel: L
+Device: all
+Channel: all
+Stage: pre-mix
+If: inputChannelCount == 4
+Copy: MUP=0.5*L+0.5*R
+Copy: C=MUP
+Copy: RL=3
+Copy: RR=4
+Copy: SL=3
+Copy: SR=4
+Channel: R RR SR
+Delay: 2.13 ms
+Channel: SL SR
+Delay: 2.77 ms
+Channel: RL RR
+Delay: 5.54 ms
+EndIf:
+Stage: post-mix
+Channel: L
+Filter 3: ON NO Fc 5862 Hz Q 1.41
+Filter 8: ON HPQ Fc 13343 Hz Q 1.41
+Filter 20: ON PK Fc 13711 Hz Gain -10.5 dB Q 15.681
+Filter 21: ON HSC 8.277 dB Fc 13619 Hz Gain 14.3 dB
+Filter 22: ON LSC 10.32 dB Fc 5615 Hz Gain -19 dB
+Filter 27: ON PK Fc 20558 Hz Gain 30 dB Q 6.38
+Filter 29: ON PK Fc 20009 Hz Gain 21.9 dB Q 10.925
+Filter 31: ON PK Fc 5364 Hz Gain -4.9 dB Q 18.612
+Channel: L R
+Filter 8: ON PK Fc 13664 Hz Gain 15.9 dB Q 18.387
+Filter 9: ON PK Fc 80.89 Hz Gain -11.2 dB Q 1.41
+Filter 11: ON LPQ Fc 6903 Hz Q 0.577350
+Filter 11: ON LPQ Fc 6903 Hz Q 0.577350
+Filter 11: ON LPQ Fc 6903 Hz Q 1.461902
+Filter 11: ON LPQ Fc 6903 Hz Q 1.461902
+Filter 15: ON PK Fc 22050 Hz Gain 0.4 dB Q 13.379
+Filter 16: ON NO Fc 142.02 Hz Q 1.41
+Filter 20: ON BP Fc 3672 Hz Q 4.308
+Filter 21: ON PK Fc 15306 Hz Gain 23.7 dB Q 1.137
+Filter 22: ON PK Fc 683.64 Hz Gain -30 dB Q 6.622
+Filter 23: ON PK Fc 854.07 Hz Gain -8.6 dB Q 7.724
+Channel: L
+GraphicEQ: 7551 15.6; 830.98 0; 683.85 -30; 3604 0; 295.39 -5.1; 494.42 -25.2; 281.37 0.3
+Channel: RL RR SL SR
+GraphicEQ: 553.1 0; 21864 -28.4; 38 9.2; 87.3 30; 14332 -4.7; 171 -8.7; 74.59 -14.5; 3698 30
+Channel: L
+Delay: 28.6 ms
+Channel: SL
+Delay: 28.6 ms
+Channel: RL
+Delay: 28.6 ms
+Channel: all
+Preamp: -5.12 dB
+Filter 1: ON LS Fc 100 Hz Gain 12.8 dB
+Include: extra.txt

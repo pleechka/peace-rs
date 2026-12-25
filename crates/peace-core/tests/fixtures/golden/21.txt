@@ -1,0 +1,75 @@
+Device: all
+Channel: All
+Preamp: 30 dB
+Filter 10: ON PK Fc 642.35 Hz Gain -13.4 dB Q 1.41
+Filter 11: ON PK Fc 7095 Hz Gain 0.4 dB Q 1.41
+Filter 14: ON PK Fc 11821 Hz Gain 30 dB Q 2.924
+Filter 21: ON PK Fc 201.28 Hz Gain 30 dB Q 2.929
+Filter 23: ON PK Fc 9576 Hz Gain 19 dB Q 19.505
+Filter 25: ON HS Fc 3809 Hz Gain -26.2 dB Q 14.482
+Filter 26: ON PK Fc 160.65 Hz Gain 26.1 dB Q 11.495
+Filter 30: ON NO Fc 107.32 Hz Q 17.189
+Channel: R
+GraphicEQ: 888.22 30; 395.87 8.3; 21361 0; 206.44 30; 826.43 24.1; 309.52 0; 9589 25.5; 8780 0; 21572 -26.8; 15478 -1.6; 260.94 -10; 3918 0; 5015 15.2
+Channel: rc
+Filter 2: ON HSC Fc 806.68 Hz Gain 8.1 dB Q 16.581
+Filter 5: ON LS Fc 736 Hz Gain 1.3 dB
+Filter 7: ON NO Fc 18509 Hz Q 3.275
+Filter 9: ON PK Fc 541.13 Hz Gain 30 dB Q 15.092
+Filter 14: ON HS Fc 8147 Hz Gain 23.6 dB Q 12.303
+Filter 20: ON PK Fc 497.75 Hz Gain 30 dB Q 3.491
+Filter 24: ON PK Fc 10643 Hz Gain -12.5 dB Q 12.972
+Filter 25: ON PK Fc 648.86 Hz Gain -20.9 dB Q 4.788
+Filter 26: ON LPQ Fc 3487 Hz Q 0.504314
+Filter 26: ON LPQ Fc 3487 Hz Q 0.541196
+Filter 26: ON LPQ Fc 3487 Hz Q 0.630236
+Filter 26: ON LPQ Fc 3487 Hz Q 0.821340
+Filter 26: ON LPQ Fc 3487 Hz Q 1.306563
+Filter 26: ON LPQ Fc 3487 Hz Q 3.830649
+Channel: L R
+Delay: 14.6 samples
+Filter 2: ON PK Fc 9763 Hz Gain 26.6 dB Q 0.881
+Filter 4: ON AP Fc 643.22 Hz Q 4.438
+Filter 7: ON BP Fc 15465 Hz Q 11.492
+Filter 12: ON PK Fc 649.43 Hz Gain -24.2 dB Q 9.005
+Filter 13: ON PK Fc 5843 Hz Gain 0.8 dB Q 1.41
+Filter 20: ON PK Fc 402.79 Hz Gain -2 dB Q 9.057
+Filter 21: ON PK Fc 20.78 Hz Gain 19.7 dB Q 5.38
+Filter 24: ON PK Fc 2643 Hz Gain 6.8 dB Q 11.454
+Filter 28: ON PK Fc 182 Hz Gain 22.6 dB Q 9.336
+Filter 29: ON LPQ Fc 4110 Hz Q 4.697
+Copy: R=0.55*R
+Copy: RR=0.55*RR
+Copy: SR=0.55*SR
+Copy: L2=L
+Copy: R2=R
+Copy: RL2=RL
+Copy: RR2=RR
+Copy: SL2=SL
+Copy: SR2=SR
+Channel: L2 R2 RR2 RL2 SL2 SR2
+Delay: 31ms
+Copy: L=0.7*L+0.3*L2
+Copy: R=0.7*R+0.3*R2
+Copy: RL=0.7*RL+0.3*RL2
+Copy: RR=0.7*RR+0.3*RR2
+Copy: SL=0.7*SL+0.3*SL2
+Copy: SR=0.7*SR+0.3*SR2
+Channel: C
+Delay: 9.8 ms
+Channel: RC
+Delay: 9.8 ms
+Channel: SUB
+Delay: 9.8 ms
+Channel: L
+Delay: 9.8 ms
+Channel: SL
+Delay: 9.8 ms
+Channel: RL
+Delay: 9.8 ms
+Channel: R
+Delay: 9.8 ms
+Channel: SR
+Delay: 9.8 ms
+Channel: RR
+Delay: 9.8 ms

@@ -1,0 +1,113 @@
+Device: all
+Copy: L2=0.400*L+0.600*R
+Copy: RL2=0.400*RL+0.600*RR
+Copy: SL2=0.400*SL+0.600*SR
+Copy: R2=0.400*R+0.600*L
+Copy: RR2=0.400*RR+0.600*RL
+Copy: SR2=0.400*SR+0.600*SL
+Copy: L=L2
+Copy: RL=RL2
+Copy: SL=SL2
+Copy: R=R2
+Copy: RR=RR2
+Copy: SR=SR2
+Channel: all
+Filter 1: ON HPQ Fc 5140 Hz Q 0.5
+Filter 1: ON HPQ Fc 5140 Hz Q 1.152382
+Filter 1: ON HPQ Fc 5140 Hz Q 1.152382
+Filter 3: ON AP Fc 17524 Hz Q 6.174
+Filter 5: ON PK Fc 890.26 Hz Gain -3 dB Q 0.474
+Filter 7: ON PK Fc 714.41 Hz Gain -20.9 dB Q 7.274
+Filter 12: ON PK Fc 11746 Hz Gain -3.4 dB Q 1.956
+Filter 13: ON PK Fc 382.2 Hz Gain -23 dB Q 11.259
+Filter 18: ON PK Fc 7812 Hz Gain -8.6 dB Q 8.573
+Filter 20: ON PK Fc 22050 Hz Gain -15.2 dB Q 15.038
+Channel: L
+GraphicEQ: 230.75 3.7; 851.99 -14; 14102 16.4; 849.95 -16.6; 241.72 -11.9; 662.45 0; 15804 4; 10881 -26.9; 5484 -8; 853.63 0; 16308 21.7; 494.17 30
+Channel: R
+Filter 2: ON LS Fc 173.96 Hz Gain -0.8 dB Q 19.967
+Filter 5: ON NO Fc 7074 Hz Q 12.779
+Filter 12: ON PK Fc 11992 Hz Gain 5.9 dB Q 1.41
+Filter 16: ON BP Fc 5721 Hz Q 8.483
+Filter 21: ON PK Fc 657 Hz Gain 9.1 dB Q 7.918
+Filter 30: ON PK Fc 738.96 Hz Gain -13.9 dB Q 12.901
+Channel: C
+Preamp: -27.7 dB
+Filter 6: ON PK Fc 14876 Hz Gain -9.8 dB Q 15.546
+Filter 7: ON PK Fc 4824 Hz Gain -17.1 dB Q 9.592
+Filter 10: ON PK Fc 14577 Hz Gain -7.3 dB Q 19.153
+Filter 12: ON PK Fc 770.3 Hz Gain -9.9 dB Q 1.41
+Filter 13: ON NO Fc 706.95 Hz Q 15.916
+Filter 16: ON HSC Fc 750.64 Hz Gain 1.9 dB Q 7.471
+Filter 18: ON PK Fc 9758 Hz Gain 6.3 dB Q 1.41
+Filter 24: ON HPQ Fc 253.28 Hz Q 0.618034
+Filter 24: ON HPQ Fc 253.28 Hz Q 1.618034
+Filter 25: ON PK Fc 413.14 Hz Gain 14.3 dB Q 7.775
+Filter 27: ON PK Fc 5507 Hz Gain -21.5 dB Q 19.234
+Filter 29: ON PK Fc 488.79 Hz Gain 22.5 dB Q 1.411
+Filter 31: ON LPQ Fc 8218 Hz Q 1.375
+Channel: RL
+Filter 1: ON PK Fc 184.07 Hz Gain 30 dB Q 15.809
+Filter 3: ON PK Fc 10720 Hz Gain 5.3 dB Q 2.619
+Filter 15: ON PK Fc 81.26 Hz Gain -30 dB Q 10.243
+Filter 18: ON PK Fc 234.5 Hz Gain -9.7 dB Q 1.489
+Filter 19: ON PK Fc 587.14 Hz Gain 14.1 dB Q 4.517
+Filter 24: ON PK Fc 517.1 Hz Gain 3.6 dB Q 17.172
+Filter 27: ON LPQ Fc 11106 Hz Q 0.505648
+Filter 27: ON LPQ Fc 11106 Hz Q 0.523246
+Filter 27: ON LPQ Fc 11106 Hz Q 0.554958
+Filter 27: ON LPQ Fc 11106 Hz Q 0.605152
+Filter 27: ON LPQ Fc 11106 Hz Q 0.682080
+Filter 27: ON LPQ Fc 11106 Hz Q 0.801938
+Filter 27: ON LPQ Fc 11106 Hz Q 1.000000
+Filter 27: ON LPQ Fc 11106 Hz Q 1.368584
+Filter 27: ON LPQ Fc 11106 Hz Q 2.246980
+Filter 27: ON LPQ Fc 11106 Hz Q 6.690745
+Filter 30: ON PK Fc 13094 Hz Gain -26.1 dB Q 5.784
+Channel: RR
+Delay: 20.8 ms
+Filter 2: ON PK Fc 1800 Hz Gain 16.8 dB Q 1.237
+Filter 5: ON PK Fc 403.7 Hz Gain -30 dB Q 1.41
+Filter 7: ON PK Fc 7515 Hz Gain -30 dB Q 3.171
+Filter 9: ON LPQ Fc 960 Hz Q 0.5
+Filter 9: ON LPQ Fc 960 Hz Q 0.554958
+Filter 9: ON LPQ Fc 960 Hz Q 0.554958
+Filter 9: ON LPQ Fc 960 Hz Q 0.801938
+Filter 9: ON LPQ Fc 960 Hz Q 0.801938
+Filter 9: ON LPQ Fc 960 Hz Q 2.246980
+Filter 9: ON LPQ Fc 960 Hz Q 2.246980
+Filter 22: ON PK Fc 271.17 Hz Gain 27.8 dB Q 16.228
+Filter 26: ON PK Fc 255.54 Hz Gain 9.8 dB Q 10.413
+Filter 27: ON HPQ Fc 478.86 Hz Q 9.107
+Filter 31: ON LPQ Fc 92.43 Hz Q 7.838
+Channel: SL
+Filter 9: ON PK Fc 22050 Hz Gain -2 dB Q 5.105
+Filter 10: ON PK Fc 200.73 Hz Gain -11.1 dB Q 6.465
+Filter 13: ON PK Fc 14206 Hz Gain 19.5 dB Q 17.575
+Filter 16: ON HSC 1.772 dB Fc 6663 Hz Gain -18.9 dB
+Filter 17: ON PK Fc 330.56 Hz Gain -29.9 dB Q 1.41
+Filter 19: ON PK Fc 392.69 Hz Gain 2.3 dB Q 1.41
+Filter 20: ON HS Fc 17894 Hz Gain 5.7 dB Q 1.41
+Filter 22: ON PK Fc 893.2 Hz Gain 29.6 dB Q 1.41
+Filter 27: ON LS Fc 62.1 Hz Gain 18.9 dB Q 1.41
+Filter 31: ON HSC 9.562 dB Fc 717.21 Hz Gain -21.5 dB
+Channel: SR
+Preamp: -5.2 dB
+Filter 2: ON LS Fc 425.5 Hz Gain -30 dB
+Filter 10: ON LSC 12.497 dB Fc 12783 Hz Gain -1 dB
+Filter 19: ON PK Fc 2150 Hz Gain -8 dB Q 4.73
+Filter 21: ON PK Fc 284.49 Hz Gain -30 dB Q 7.62
+Filter 29: ON HPQ Fc 524.76 Hz Q 11.377
+Filter 31: ON HSC 13.147 dB Fc 479.85 Hz Gain 10 dB
+Copy: LREV=L
+Copy: RREV=R
+Copy: RLREV=RL
+Copy: RRREV=RR
+Copy: SLREV=SL
+Copy: SRREV=SR
+Copy: L=RREV
+Copy: R=LREV
+Copy: RL=RRREV
+Copy: RR=RLREV
+Copy: SL=SRREV
+Copy: SR=SLREV

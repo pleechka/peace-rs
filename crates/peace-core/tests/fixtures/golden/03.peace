@@ -1,0 +1,52 @@
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=R
+SpeakerName0=x
+[Frequencies]
+Frequency5=129
+Frequency7=352.68
+Frequency8=559.95
+Frequency10=1245
+Frequency15=871.62
+Frequency19=13069
+Frequency21=21941
+Frequency23=512.37
+Frequency28=449.84
+Frequency29=743.66
+[Gains]
+Gain7=12.5
+Gain8=-5.4
+Gain10=32
+Gain15=-21.7
+Gain19=1.5
+Gain21=-9.8
+Gain29=-30.5
+[Qualities]
+Quality7=16.698
+Quality8=7
+Quality21=11.708
+Quality23=17.333
+Quality28=1.931
+Quality29=10.283
+[Filters]
+Filter5=4
+Filter8=13
+Filter10=7
+Filter15=6
+Filter21=3
+Filter29=8
+[Disabled]
+Disabled19=1
+Disabled28=1
+[General]
+Spatial Setup=0
+Downmix Way=1
+Echo Delay=653.4
+Muting Type=1
+Effects when=1
+Bass Target=1
+Treble Frequency=11264
+Mixing Stage=1
+PreAmp=4.3
+Delay Unit=1
+GraphicEQ=1

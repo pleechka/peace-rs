@@ -1,0 +1,117 @@
+Device: all
+Copy: R=0.38*L+0.62*R
+Copy: L=0.24*L
+Copy: RR=0.38*RL+0.62*RR
+Copy: RL=0.24*RL
+Copy: SR=0.38*SL+0.62*SR
+Copy: SL=0.24*SL
+Copy: RL=0.20*RL+0.80*L
+Copy: RR=0.20*RR+0.80*R
+Copy: C=0.20*C
+Copy: L=0.20*L
+Copy: R=0.20*R
+Copy: L2=L R2=R
+Channel: L2 R2
+Filter: ON LS Fc 700 Hz
+Delay: 0.35 ms
+Copy: L3=L R3=R
+Channel: L3 R3
+Filter: ON HS Fc 700 Hz
+Delay: 0.2 ms
+Copy: L=0.5*L+0.25*R2+0.25*R3 R=0.5*R+0.25*L2+0.25*L3
+Channel: L R
+Filter: ON HS 12 dB Fc 700 Hz Gain 2 dB
+Channel: all
+Filter 1: ON LPQ Fc 885.2 Hz Q 0.501910
+Filter 1: ON LPQ Fc 885.2 Hz Q 0.517638
+Filter 1: ON LPQ Fc 885.2 Hz Q 0.551689
+Filter 1: ON LPQ Fc 885.2 Hz Q 0.610387
+Filter 1: ON LPQ Fc 885.2 Hz Q 0.707107
+Filter 1: ON LPQ Fc 885.2 Hz Q 0.871723
+Filter 1: ON LPQ Fc 885.2 Hz Q 1.183101
+Filter 1: ON LPQ Fc 885.2 Hz Q 1.931852
+Filter 1: ON LPQ Fc 885.2 Hz Q 5.736857
+Filter 5: ON PK Fc 46.25 Hz Gain -18.1 dB Q 13.806
+Filter 8: ON PK Fc 6465 Hz Gain 19.9 dB Q 11.736
+Filter 10: ON PK Fc 22050 Hz Gain -28.3 dB Q 16.84
+Filter 15: ON HSC Fc 287.55 Hz Gain 22.4 dB Q 12.827
+Filter 22: ON PK Fc 17015 Hz Gain -30 dB Q 3.06
+Filter 25: ON PK Fc 411.94 Hz Gain -25.7 dB Q 9.5
+Filter 27: ON PK Fc 266.95 Hz Gain 19 dB Q 1.436
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.501546
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.514208
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.541196
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.586414
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.657543
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.769885
+Filter 29: ON HPQ Fc 590.28 Hz Q 0.956940
+Filter 29: ON HPQ Fc 590.28 Hz Q 1.306563
+Filter 29: ON HPQ Fc 590.28 Hz Q 2.141829
+Filter 29: ON HPQ Fc 590.28 Hz Q 6.372747
+Filter 30: ON PK Fc 13490 Hz Gain 17.3 dB Q 9.449
+Channel: L
+GraphicEQ: 4549 -0.1; 768.8 26.2; 662.08 -23.1; 17769 21.4; 197.32 2.1; 733.07 -21; 30.54 -19; 628.49 0.3; 106.13 0; 565.39 0
+Channel: R
+Delay: 1.8 ms
+Filter 1: ON PK Fc 16679 Hz Gain -30 dB Q 10.772
+Filter 10: ON PK Fc 10686 Hz Gain -14.4 dB Q 11.797
+Filter 12: ON PK Fc 648.5 Hz Gain 18.9 dB Q 5.129
+Filter 14: ON PK Fc 22037 Hz Gain 22.9 dB Q 4.681
+Filter 15: ON PK Fc 18410 Hz Gain -10.2 dB Q 1.41
+Filter 21: ON PK Fc 12158 Hz Gain -2.1 dB Q 1.41
+Filter 22: ON PK Fc 9319 Hz Gain -12.1 dB Q 8.034
+Filter 24: ON LPQ Fc 640.6 Hz Q 0.5
+Filter 24: ON LPQ Fc 640.6 Hz Q 1.000000
+Filter 24: ON LPQ Fc 640.6 Hz Q 1.000000
+Filter 25: ON HPQ Fc 923 Hz Q 0.5
+Filter 25: ON HPQ Fc 923 Hz Q 1.152382
+Filter 25: ON HPQ Fc 923 Hz Q 1.152382
+Filter 27: ON PK Fc 874.04 Hz Gain -18.7 dB Q 1.41
+Filter 29: ON PK Fc 468.26 Hz Gain 19.1 dB Q 1.41
+Filter 31: ON PK Fc 2036 Hz Gain 30 dB Q 16.777
+Channel: C
+Preamp: 12.1 dB
+Filter 3: ON PK Fc 888.37 Hz Gain -8.4 dB Q 1.41
+Filter 5: ON PK Fc 486.48 Hz Gain 1.3 dB Q 1.41
+Filter 9: ON PK Fc 18451 Hz Gain 2.5 dB Q 2.245
+Filter 12: ON PK Fc 17242 Hz Gain 27.1 dB Q 1.41
+Filter 13: ON PK Fc 147.39 Hz Gain -20.2 dB Q 4.556
+Filter 18: ON HPQ Fc 55.95 Hz Q 10.171
+Filter 21: ON PK Fc 19454 Hz Gain -15.2 dB Q 13.243
+Filter 23: ON PK Fc 50.29 Hz Gain -28.1 dB Q 17.175
+Filter 26: ON PK Fc 19403 Hz Gain -4.9 dB Q 8.141
+Channel: SUB
+Delay: 13.8 ms
+Filter 2: ON BP Fc 14910 Hz Q 5.417
+Filter 13: ON HPQ Fc 760 Hz Q 1.41
+Filter 15: ON PK Fc 12910 Hz Gain -4 dB Q 1.41
+Filter 17: ON PK Fc 7611 Hz Gain -30 dB Q 8.011
+Filter 18: ON PK Fc 301.84 Hz Gain 16.2 dB Q 4.879
+Filter 22: ON PK Fc 17652 Hz Gain 27.8 dB Q 16.258
+Filter 23: ON PK Fc 1261 Hz Gain 3 dB Q 10.669
+Filter 24: ON PK Fc 612.59 Hz Gain 16 dB Q 17.059
+Channel: RL
+Delay: 1.7 ms
+Preamp: -22.4 dB
+Filter 1: ON BP Fc 589.13 Hz Q 5.644
+Filter 12: ON PK Fc 86.18 Hz Gain 7.8 dB Q 5.5
+Filter 13: ON LS Fc 156.97 Hz Gain 29.2 dB Q 1.41
+Filter 21: ON PK Fc 468.94 Hz Gain -2.1 dB Q 1.41
+Filter 30: ON PK Fc 545.05 Hz Gain -30 dB Q 7.748
+Channel: RR
+Filter 10: ON HS Fc 19526 Hz Gain 30 dB
+Channel: SL
+Filter 1: ON PK Fc 21144 Hz Gain -12.7 dB Q 1.41
+Filter 5: ON PK Fc 787.2 Hz Gain 16.5 dB Q 14.096
+Filter 9: ON PK Fc 3103 Hz Gain -17.1 dB Q 5.111
+Filter 10: ON PK Fc 120.18 Hz Gain -0.5 dB Q 0.718
+Filter 12: ON PK Fc 6925 Hz Gain -5.1 dB Q 9.695
+Filter 18: ON HSC 1.41 dB Fc 584.21 Hz Gain -27.4 dB
+Filter 24: ON PK Fc 321.82 Hz Gain -27 dB Q 4.098
+Filter 28: ON PK Fc 240.29 Hz Gain 1.3 dB Q 4.679
+Channel: SR
+Filter 8: ON PK Fc 293.32 Hz Gain 20.7 dB Q 17.862
+Filter 12: ON LSC 13.437 dB Fc 251.55 Hz Gain -12.3 dB
+Filter 17: ON PK Fc 753.02 Hz Gain 8.7 dB Q 1.41
+Filter 24: ON PK Fc 1306 Hz Gain -29.1 dB Q 9.995
+Filter 27: ON PK Fc 64.97 Hz Gain 10.7 dB Q 1.41

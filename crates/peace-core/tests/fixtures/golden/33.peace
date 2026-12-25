@@ -1,0 +1,73 @@
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=L
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=R
+SpeakerName1=x
+[Frequencies]
+Frequency2=5055
+Frequency3=718.84
+Frequency15=47
+Frequency16=14326
+Frequency17=22789
+Frequency23=182.24
+Frequency27=16973
+Frequency31=10291
+[Gains]
+Gain2=-30.3
+Gain3=6.4
+Gain15=-24.6
+Gain16=-33.4
+Gain17=21.3
+Gain27=19
+Gain31=-30.1
+[Qualities]
+Quality2=6.361
+Quality3=5.478
+Quality15=14.677
+Quality16=6.233
+Quality17=3.798
+Quality23=14.888
+Quality27=2.738
+Quality31=14.484
+[Filters]
+Filter17=14
+Filter31=17
+[Disabled]
+Disabled16=1
+[Frequencies1]
+Frequency4=505.94
+Frequency9=166.86
+Frequency10=58.25
+Frequency15=9780
+Frequency17=146.88
+Frequency18=683.57
+Frequency31=5744
+[Gains1]
+Gain9=-25.1
+Gain15=1.5
+Gain17=4
+Gain18=11.5
+Gain31=-28.1
+[Qualities1]
+Quality4=14
+Quality9=14.611
+Quality10=9.964
+Quality15=2.285
+Quality17=10.904
+Quality18=1.323
+Quality31=7.038
+[Filters1]
+Filter4=10
+Filter17=1
+[Disabled1]
+[General]
+Spatial Setup=1
+Upmix Way=1
+Echo Delay=780.9
+Fake Stereo=1
+Fake Stereo Frequency=2906
+Bass Frequency=299
+Treble Frequency=5251
+Delay Unit1=1

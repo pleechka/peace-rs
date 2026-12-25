@@ -1,0 +1,127 @@
+[Upmix]
+Upmix On=1
+Upmix Way=0
+Upmix Speakers=5
+Upmix Bass Redirect=0
+Upmix Front Rear=2.55
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=RL RR SL SR
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=R
+SpeakerName1=x
+SpeakerId2=2
+SpeakerTargets2=V1=L+R
+SpeakerName2=x
+[Frequencies]
+Frequency2=22404
+Frequency8=827.67
+Frequency10=510.06
+Frequency11=20835
+Frequency12=548.73
+Frequency13=638.54
+Frequency14=20327
+Frequency21=483.05
+Frequency24=394.77
+Frequency25=11020
+Frequency27=16154
+Frequency30=870.96
+[Gains]
+Gain2=-6.5
+Gain8=9.4
+Gain11=24.2
+Gain12=22.1
+Gain13=-10.5
+Gain14=14.6
+Gain24=-24.4
+Gain27=-2.3
+Gain30=0.7
+[Qualities]
+Quality2=8.51
+Quality8=13.171
+Quality10=10.193
+Quality12=8.098
+Quality13=12.139
+Quality14=8
+Quality21=4.821
+Quality24=1.464
+Quality25=18.216
+Quality27=9.412
+Quality30=1.09
+[Filters]
+Filter8=9
+Filter13=16
+Filter14=11
+Filter27=9
+[Disabled]
+[Frequencies1]
+Frequency3=362.84
+Frequency4=8460
+Frequency5=7017
+Frequency11=721.75
+Frequency14=802.17
+Frequency20=6428
+Frequency21=1008
+Frequency23=497.47
+Frequency24=134.38
+Frequency28=21379
+Frequency30=1172
+[Gains1]
+Gain3=-15.8
+Gain4=-28.6
+Gain5=9.6
+Gain11=13.1
+Gain20=-7.7
+Gain21=32.9
+Gain23=-18
+Gain24=30.5
+Gain28=-10.5
+Gain30=4.2
+[Qualities1]
+Quality3=1.31
+Quality4=8.312
+Quality5=17.614
+Quality11=13.281
+Quality14=14.891
+Quality20=15.069
+Quality21=19.53
+Quality23=18.381
+Quality30=1.915
+[Filters1]
+Filter4=16
+Filter30=14
+[Disabled1]
+Disabled14=1
+[Frequencies2]
+Frequency3=17052
+Frequency9=299.06
+Frequency16=524.34
+Frequency26=442.13
+Frequency27=12479
+Frequency30=18981
+[Gains2]
+Gain3=-0.5
+Gain16=-17.8
+Gain26=-11.3
+Gain30=-9.1
+[Qualities2]
+Quality3=12.005
+Quality9=10.2
+Quality16=5.077
+Quality26=2.755
+Quality27=15.35
+[Filters2]
+Filter9=9
+[Disabled2]
+[General]
+Stereo Balance=-0.33
+Spatial Balance=-0.01
+Reverse when=0
+Echo Count=2
+Fake Stereo Frequency=1869
+Muting Type=1
+Effects when=1
+Mixing Stage=1
+Delay Unit2=1
+Off2=1

@@ -1,0 +1,133 @@
+[Surround]
+Surround On=1
+Surround Way=0
+Center Delay 2=2.9
+Center Delay 3=15.7
+Center Delay 4=12
+Center Delay 5=16.9
+Center Delay 6=13.7
+Center Delay 8=3.4
+Side Delay 3=7.4
+Side Delay 4=3.8
+Side Delay 5=8.5
+Rear Delay 3=12.5
+Rear Delay 4=15.6
+Rear Delay 7=16.5
+Front Width=1.74
+Side Width=1.06
+Front Level=0.38
+Side Level=0.26
+Rear Level=0.18
+Center Level=1.38
+Subwoofer Level=1.85
+Crossover Sub=7580
+Crossover 2=5107
+Crossover 3=6284
+Front Delay=9.3
+Bass Frequency=258
+[Speakers]
+SpeakerId0=0
+SpeakerTargets0=All
+SpeakerName0=x
+SpeakerId1=1
+SpeakerTargets1=SUB
+SpeakerName1=x
+[Frequencies]
+Frequency2=580.66
+Frequency3=14500
+Frequency4=214.27
+Frequency10=12782
+Frequency12=319.52
+Frequency14=102.09
+Frequency15=207.38
+Frequency19=457.74
+Frequency23=548.76
+Frequency24=72.74
+Frequency25=2177
+Frequency26=646.65
+Frequency31=791.67
+[Gains]
+Gain2=-19.8
+Gain3=-10.5
+Gain4=-14.3
+Gain12=4.6
+Gain14=-33.3
+Gain15=24.2
+Gain24=18.7
+Gain25=21
+Gain26=9.5
+Gain31=11.1
+[Qualities]
+Quality2=4.63
+Quality3=10
+Quality10=18.569
+Quality12=18.87
+Quality14=3.888
+Quality15=9.375
+Quality19=16.468
+Quality23=19.342
+Quality24=5.695
+Quality31=15
+[Filters]
+Filter3=13
+Filter4=2
+Filter15=5
+Filter19=2
+Filter23=3
+Filter25=15
+Filter31=10
+[Disabled]
+Disabled12=1
+[Frequencies1]
+Frequency2=236.15
+Frequency10=7340
+Frequency12=364.01
+Frequency16=30.17
+Frequency19=429.24
+Frequency20=524.69
+Frequency22=242.28
+Frequency23=518.61
+Frequency28=454.08
+Frequency29=627.02
+[Gains1]
+Gain2=-21.4
+Gain10=-7
+Gain12=6.2
+Gain19=2.4
+Gain20=-14.6
+Gain22=4.7
+Gain23=27.5
+Gain29=-33.7
+[Qualities1]
+Quality2=3.554
+Quality10=4.279
+Quality12=3.649
+Quality16=14.782
+Quality19=15.034
+Quality20=0.362
+Quality22=2.735
+Quality28=4.83
+Quality29=7.598
+[Filters1]
+Filter16=7
+Filter19=6
+Filter22=15
+Filter29=8
+[Disabled1]
+[General]
+Stereo Balance=0.19
+Reverse when=1
+Upmix=1
+Downmix 5.1=1
+Downmix Way=1
+Fake Stereo Delay=21.3
+Channels Delay=10.6
+Muting Type=1
+Effects when=1
+Bass Gain=-3.1
+Bass Frequency=155
+Treble Frequency=3864
+Swap Speakers=1
+PreAmp=24.7
+Delay=18.8
+GraphicEQ=1

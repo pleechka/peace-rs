@@ -1,0 +1,82 @@
+Device: all
+Copy: MUP=0.5*L+0.5*R
+Copy: C=MUP
+Copy: SUB=0.40*MUP+0.60*SUB
+Copy: 5=L
+Copy: 6=R
+Channel: 5 6
+Delay: 6.88 ms
+Channel: SUB
+Delay: 6.6 ms
+Preamp: 3 dB
+Filter 3: ON PK Fc 12344 Hz Gain -13.2 dB Q 4.966
+Filter 15: ON PK Fc 898.63 Hz Gain -26.1 dB Q 12.314
+Filter 16: ON PK Fc 12581 Hz Gain 6.3 dB Q 1.41
+Filter 19: ON PK Fc 565.04 Hz Gain 21.7 dB Q 19.328
+Filter 21: ON PK Fc 10598 Hz Gain -21.5 dB Q 1.41
+Filter 22: ON HPQ Fc 575.1 Hz Q 11.524
+Filter 23: ON HS Fc 18466 Hz Gain -7.5 dB
+Filter 27: ON HPQ Fc 4313 Hz Q 0.506233
+Filter 27: ON HPQ Fc 4313 Hz Q 0.506233
+Filter 27: ON HPQ Fc 4313 Hz Q 0.561163
+Filter 27: ON HPQ Fc 4313 Hz Q 0.561163
+Filter 27: ON HPQ Fc 4313 Hz Q 0.707107
+Filter 27: ON HPQ Fc 4313 Hz Q 0.707107
+Filter 27: ON HPQ Fc 4313 Hz Q 1.101345
+Filter 27: ON HPQ Fc 4313 Hz Q 1.101345
+Filter 27: ON HPQ Fc 4313 Hz Q 3.196227
+Filter 27: ON HPQ Fc 4313 Hz Q 3.196227
+Filter 29: ON PK Fc 170 Hz Gain -20.7 dB Q 15.691
+Channel: L R
+Delay: 24.6 ms
+Filter 10: ON PK Fc 117.52 Hz Gain 26 dB Q 1.41
+Filter 14: ON HPQ Fc 221.89 Hz Q 0.765
+Filter 19: ON PK Fc 18590 Hz Gain 13.6 dB Q 5.533
+Filter 25: ON PK Fc 899.16 Hz Gain -25.4 dB Q 1.41
+Channel: L R
+Preamp: -4.2 dB
+Filter 3: ON HS Fc 19067 Hz Gain 6.3 dB
+Filter 7: ON HS Fc 668.79 Hz Gain 4.1 dB
+Filter 12: ON HSC Fc 125.05 Hz Gain -17.7 dB Q 1.41
+Filter 15: ON PK Fc 218.24 Hz Gain -30 dB Q 3.784
+Filter 16: ON PK Fc 13473 Hz Gain 30 dB Q 3.872
+Filter 17: ON PK Fc 6285 Hz Gain 17.1 dB Q 4.853
+Filter 24: ON PK Fc 1876 Hz Gain -25.9 dB Q 3.388
+Copy: R=0.37*L+0.63*R
+Copy: L=0.26*L
+Copy: RR=0.37*RL+0.63*RR
+Copy: RL=0.26*RL
+Copy: SR=0.37*SL+0.63*SR
+Copy: SL=0.26*SL
+Copy: L2=L
+Copy: R2=R
+Copy: RL2=RL
+Copy: RR2=RR
+Copy: SL2=SL
+Copy: SR2=SR
+Channel: L2 R2 RR2 RL2 SL2 SR2
+Delay: 18ms
+Copy: L=0.7*L+0.3*L2
+Copy: R=0.7*R+0.3*R2
+Copy: RL=0.7*RL+0.3*RL2
+Copy: RR=0.7*RR+0.3*RR2
+Copy: SL=0.7*SL+0.3*SL2
+Copy: SR=0.7*SR+0.3*SR2
+Channel: C
+Delay: 15.8 ms
+Channel: RC
+Delay: 0 ms
+Channel: SUB
+Delay: 15.8 ms
+Channel: L
+Delay: 15.8 ms
+Channel: SL
+Delay: 7.9 ms
+Channel: RL
+Delay: 0 ms
+Channel: R
+Delay: 15.8 ms
+Channel: SR
+Delay: 7.9 ms
+Channel: RR
+Delay: 0 ms
