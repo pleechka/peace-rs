@@ -17,6 +17,7 @@ mod panel;
 mod password;
 mod picture;
 mod shortcut;
+mod skin;
 mod sound;
 mod start;
 mod state;
@@ -26,6 +27,7 @@ mod tests;
 mod win;
 mod window;
 mod writer;
+mod zip;
 
 use std::{path::PathBuf, time::Duration};
 

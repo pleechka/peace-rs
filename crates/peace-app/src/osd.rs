@@ -31,7 +31,9 @@ fn color(rgb: f64) -> COLORREF {
 impl Osd {
     pub fn new(ini: &Ini) -> Box<Osd> {
         win::register(CLASS, Some(procedure), HICON::default());
-        let number = |key, default| ini.number("OSD", key, default);
+        let look = crate::skin::look();
+        // A theme can have colours for this as well.
+        let number = |key: &str, default: f64| look.setting("OSD", key).map_or_else(|| ini.number("OSD", key, default), peace_core::num::parse);
         // SAFETY: plain window calls; everything is released in `drop`. The box gives the window an address that stays.
         unsafe {
             let own = number("Own Colors", 1.0) == 1.0;

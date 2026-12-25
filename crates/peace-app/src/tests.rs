@@ -1265,3 +1265,204 @@ fn the_first_start_brings_configurations() {
     assert_eq!(w.read("peace.txt"), "");
     w.start("English");
 }
+
+/// What a file of settings says, or nothing.
+fn stored(file: &Path, section: &str, key: &str) -> Option<String> {
+    let all = ini::Ini::parse(&ini::decode(&fs::read(file).ok()?));
+    all.get(section, key).map(str::to_string)
+}
+
+#[test]
+fn colors_and_sliders_are_chosen_and_kept() {
+    use crate::{skin, window::look::look_id::*};
+    let w = Window::open("look");
+    let file = w.dir.join("peace.ini");
+    let own = |key: &str| stored(&file, "Skin", key);
+    let combo = |id: u16, i: usize| {
+        let h = w.part(Kind::Look, id);
+        win::send(h, CB_SETCURSEL, i, 0);
+        win::send(win::parent(h), WM_COMMAND, id as usize | (CBN_SELCHANGE as usize) << 16, h.0 as isize);
+        w.pump();
+    };
+    w.app(|a| a.open_look());
+    let on = |id: u16| win::style(w.part(Kind::Look, id)) & WS_DISABLED.0 == 0;
+    assert!(!skin::look().colored() && !on(COLORS), "colours of Windows cannot be changed");
+    // Own colours of everything.
+    combo(SCHEME, 1);
+    assert!(skin::look().colored() && on(COLORS) && !on(COLORS + skin::BUTTON as u16));
+    w.answer(&["0x102030"]);
+    w.press(Kind::Look, COLORS);
+    assert_eq!(skin::look().skin.colors[skin::BACK], 0x10_2030);
+    // Nothing is changed when no colour was chosen.
+    w.answer(&[]);
+    w.press(Kind::Look, COLORS + skin::TEXT as u16);
+    w.press(Kind::Look, OWN_BUTTONS);
+    assert!(on(COLORS + skin::BUTTON as u16) && !on(COLORS + skin::LIST as u16));
+    w.press(Kind::Look, OWN_LIST);
+    assert!(on(COLORS + skin::LIST as u16));
+    // Pictures of sliders and switches.
+    w.press(Kind::Look, THUMBS + 6);
+    combo(THUMB_AT, 2);
+    combo(PREAMP_AT, 0);
+    let slider = |id: u16, v: i32| {
+        let h = w.part(Kind::Look, id);
+        win::send(h, TBM_SETPOS, 1, v as isize);
+        win::send(win::parent(h), WM_HSCROLL, TB_THUMBTRACK as usize, h.0 as isize);
+        w.pump();
+    };
+    slider(SIZE, 25);
+    slider(TINTS + 2, -40);
+    w.press(Kind::Look, RAILS + 3);
+    w.press(Kind::Look, TICKS_ON);
+    w.press(Kind::Look, SWITCHES + 4);
+    w.press(Kind::Look, LEVEL);
+    let now = skin::look().skin.clone();
+    assert_eq!((now.kind, now.graphic, now.thumb, now.thumb_at, now.preamp_at, now.size, now.tint[2], now.rail, now.ticks, now.switch), (1, true, 6, 1, -1, 125, -0.4, 3, false, 5));
+    assert_eq!(stored(&file, "General", "Graphic Peak Meter").as_deref(), Some("1"));
+    assert!(own("Background Color").is_some(), "{}", fs::read_to_string(&file).unwrap());
+    // The next start reads the same, and the original has no other names for it.
+    let read = skin::Skin::read(&ini::Ini::parse(&ini::decode(&fs::read(&file).unwrap())), None);
+    assert_eq!(read.entries(), now.entries());
+    // Saved as a theme and read back.
+    let folder = w.dir.join("mine");
+    fs::create_dir_all(&folder).unwrap();
+    w.answer(&[folder.to_str().unwrap()]);
+    w.press(Kind::Look, SAVE_AS);
+    w.answer(&["no"]);
+    w.press(Kind::Look, RESET);
+    assert_eq!(skin::look().skin.kind, 1, "reset without a yes");
+    w.answer(&["yes"]);
+    w.press(Kind::Look, RESET);
+    assert_eq!(skin::look().skin.entries(), skin::Skin::default().entries());
+    w.answer(&[folder.to_str().unwrap()]);
+    w.press(Kind::Look, READ);
+    assert_eq!(skin::look().skin.entries(), now.entries());
+    // A folder without a theme changes nothing.
+    w.answer(&[w.dir.to_str().unwrap()]);
+    w.press(Kind::Look, READ);
+    assert_eq!(skin::look().skin.entries(), now.entries());
+    assert_eq!(stored(&file, "General", "Other").as_deref(), Some("kept"));
+    // A scheme of the program brings its own buttons.
+    combo(SCHEME, 4);
+    let s = skin::look().skin.clone();
+    assert!(s.kind == 4 && !s.windows_buttons && !on(COLORS));
+}
+
+#[test]
+fn themes_are_installed_and_removed() {
+    use crate::{skin, window::look::look_id::*};
+    let w = Window::open("themes");
+    let folder = w.dir.join("Theme");
+    let theme = |name: &str| skin::THEMES.iter().position(|t| t.0.contains(name)).unwrap_or_else(|| panic!("{name}"));
+    let choose = |i: usize| {
+        let h = w.part(Kind::Themes, THEME_LIST);
+        win::send(h, LB_SETCURSEL, i, 0);
+        win::send(win::parent(h), WM_COMMAND, THEME_LIST as usize | (LBN_SELCHANGE as usize) << 16, h.0 as isize);
+        w.pump();
+    };
+    w.app(|a| a.open_themes());
+    // Every theme has something to say and a picture.
+    for i in 0..skin::THEMES.len() {
+        choose(i);
+        assert!(!win::text(w.part(Kind::Themes, README)).is_empty(), "{}", skin::THEMES[i].0);
+        assert!(skin::preview(i, "Theme Screenshot.png").is_some(), "{}", skin::THEMES[i].0);
+    }
+    choose(theme("Dark02"));
+    w.answer(&["no"]);
+    w.press(Kind::Themes, INSTALL);
+    assert!(!folder.exists(), "installed without a yes");
+    w.answer(&["yes"]);
+    w.press(Kind::Themes, INSTALL);
+    assert!(folder.join("theme.ini").is_file() && skin::look().colored());
+    let dark = skin::look().skin.clone();
+    let files = fs::read_dir(&folder).unwrap().count();
+    // Changes go into the theme, not into the settings of the program.
+    w.app(|a| a.open_look());
+    w.press(Kind::Look, SWITCHES + 2);
+    assert_eq!(skin::look().skin.switch, 3);
+    assert_eq!(stored(&w.dir.join("peace.ini"), "Skin", "On-Off Switch Picture"), None);
+    // Another level bar in addition.
+    choose(theme("PeakMeter01"));
+    win::send(w.part(Kind::Themes, ADD), BM_SETCHECK, 1, 0);
+    w.answer(&["yes"]);
+    w.press(Kind::Themes, INSTALL);
+    assert_eq!(skin::look().skin.colors[..6], dark.colors[..6], "the colours of the first theme are gone");
+    assert!(fs::read_dir(&folder).unwrap().count() >= files);
+    // The effects have knobs of the theme, and everything still works.
+    w.click(id::EFFECTS);
+    w.slide(band(2, id::SLIDER), -300, TB_ENDTRACK);
+    w.check("with a theme");
+    // Without adding, only the new one is left.
+    win::send(w.part(Kind::Themes, ADD), BM_SETCHECK, 0, 0);
+    w.answer(&["yes"]);
+    w.press(Kind::Themes, INSTALL);
+    assert!(!skin::look().colored());
+    w.answer(&["yes"]);
+    w.press(Kind::Themes, REMOVE);
+    assert!(!folder.exists() && !skin::look().colored());
+    // There is nothing to remove a second time, so nothing is asked.
+    w.answer(&["yes", "left"]);
+    w.press(Kind::Themes, REMOVE);
+    w.check("without a theme");
+}
+
+#[test]
+fn changing_the_look_leaks_nothing() {
+    use crate::{skin, window::look::look_id::*};
+    // SAFETY: plain calls about this process.
+    let objects = || unsafe { (GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS), GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS)) };
+    let _alone = ALONE.write().unwrap_or_else(|e| e.into_inner());
+    let w = Window::open_alone("look leak");
+    w.app(|a| { a.open_look(); a.open_effects(); });
+    let round = || for n in [3, 9] {
+        w.app(|a| { let _ = skin::install(&a.state.store.dir, n, false); a.new_look(); a.fill_look(); });
+        w.press(Kind::Look, THUMBS + n as u16);
+        w.app(|a| { let _ = skin::remove(&a.state.store.dir); a.new_look(); a.fill_look(); });
+    };
+    round();
+    round();
+    let before = objects();
+    let start = Instant::now();
+    for _ in 0..8 { round(); }
+    println!("another look takes {:?}", start.elapsed() / 48);
+    let after = objects();
+    assert!(after.0 < before.0 + 12 && after.1 < before.1 + 12, "{before:?} -> {after:?}");
+}
+
+/// Texts of the visible controls that run into their neighbours or out of the window.
+fn tight_texts(panel: HWND, fonts: &win::Fonts) -> Vec<String> {
+    let inner = win::client(panel).right;
+    let shown: Vec<(RECT, String, i32)> = win::children(panel).into_iter().filter(|h| win::style(*h) & WS_VISIBLE.0 != 0).filter_map(|h| {
+        let (r, kind) = (win::area_in(panel, h), win::style(h) & 0xF);
+        let class = crate::skin::class(h);
+        if class == "Button" && kind == 7 { return None; }
+        let text = if matches!(class.as_str(), "Button" | "Static") { win::text(h) } else { String::new() };
+        let own = text.lines().map(|l| fonts.width(l, crate::layout::Font::Normal)).max().unwrap_or(0) + if class == "Button" && matches!(kind, 3 | 9) { 16 } else { 0 };
+        // Texts with several lines or a fixed width wrap by themselves.
+        let end = if r.bottom - r.top > 26 { r.right } else { r.right.max(r.left + own) };
+        Some((r, if text.is_empty() { class } else { text }, end))
+    }).collect();
+    let mut tight = Vec::new();
+    for (a, text, end) in &shown {
+        if *end > inner { tight.push(format!("{text} leaves the window")); }
+        for (b, other, _) in &shown {
+            if a.left < b.left && a.top < b.top + 14 && b.top < a.top + 14 && *end > b.left { tight.push(format!("{text} | {other} {}", b.left - end)); }
+        }
+    }
+    tight
+}
+
+#[test]
+fn the_look_windows_have_room_in_every_language() {
+    let w = Window::open("look room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); a.open_look(); a.open_themes(); });
+        for (kind, id) in [(Kind::Look, 101), (Kind::Themes, 101)] {
+            tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
+            w.app(|a| a.close_panel(kind));
+        }
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}

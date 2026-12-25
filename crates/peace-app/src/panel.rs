@@ -1,6 +1,6 @@
 //! Windows beside the main window: effects, commands, settings and so on.
 //! They only hold controls; whatever happens in them is posted to the main window.
-use crate::{knob::{self, Kind as Knob}, layout::Font, picture::Icon, win::{self, Fonts}};
+use crate::{knob::{self, Kind as Knob}, layout::Font, picture::{Icon, Picture}, skin, win::{self, Fonts}};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use windows::{
     core::{w, HSTRING, PCWSTR, PWSTR},
@@ -27,6 +27,9 @@ pub const NOTIFY: u16 = 0xFF04;
 /// This button moves the window that holds it.
 pub const DRAG: u16 = 103;
 
+/// A label its window paints.
+pub const SS_OWNERDRAW: u32 = 0xD;
+
 /// Texts with these numbers look and act like links.
 pub const LINKS: std::ops::Range<u16> = 90..100;
 /// Added to the number of a knob: its title, its two ends and its value.
@@ -34,10 +37,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes }
 
 impl Kind {
-    const ALL: [Kind; 16] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys];
+    const ALL: [Kind; 18] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -45,7 +48,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
-            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings",
+            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
             Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance => "",
         }
     }
@@ -76,7 +79,12 @@ pub struct Panel {
     pub tips: HWND,
     fonts: Rc<Fonts>,
     icons: RefCell<Vec<Icon>>,
+    /// What fields show; each field knows the address of its own.
+    shown: RefCell<HashMap<u16, Box<Shown>>>,
 }
+
+/// The content of a field that is painted.
+pub enum Shown { Nothing, Color(u32), Picture(Rc<Picture>) }
 
 pub struct Setup<'a> {
     pub kind: Kind,
@@ -113,9 +121,10 @@ impl Panel {
             // Windows would hide a window together with its owner, so a floating one only knows it.
             let _ = SetPropW(hwnd, OWNER, Some(HANDLE(owner.0)));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, s.kind as isize);
+            skin::dress_new_window(hwnd);
             let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(hwnd), None, Some(win::instance()), None).unwrap_or_default();
             win::send(tips, TTM_SETMAXTIPWIDTH, 0, 1000);
-            Panel { kind: s.kind, hwnd, tips, fonts, icons: Default::default() }
+            Panel { kind: s.kind, hwnd, tips, fonts, icons: Default::default(), shown: Default::default() }
         }
     }
 
@@ -173,7 +182,8 @@ impl Panel {
         WAITING.with_borrow_mut(|all| all.insert(h.0 as usize, (lines.clone(), chosen)));
     }
     pub fn radio(&self, id: u16, x: i32, y: i32, text: &str, tip: &str, on: bool, first: bool) {
-        let h = self.add(id, win::BUTTON, (x, y, self.width(text) + 16, 18), 0x0000_0009 | if first { 0x0003_0000 } else { 0 }, 0, Font::Normal, text, tip);
+        let w = if text.is_empty() { 16 } else { self.width(text) + 16 };
+        let h = self.add(id, win::BUTTON, (x, y, w, 18), 0x0000_0009 | if first { 0x0003_0000 } else { 0 }, 0, Font::Normal, text, tip);
         win::send(h, BM_SETCHECK, on as usize, 0);
     }
     pub fn group(&self, area: Area, text: &str) {
@@ -188,6 +198,25 @@ impl Panel {
     /// A field for several lines.
     pub fn lines(&self, id: u16, area: Area, read_only: bool, tip: &str) -> HWND {
         self.add(id, win::EDIT, area, 0x0031_10C4 | if read_only { 0x800 } else { 0 }, 0x200, Font::Normal, "", tip)
+    }
+    pub fn bold(&self, id: u16, x: i32, y: i32, text: &str) {
+        self.add(id, win::STATIC, (x, y, self.width_bold(text), 17), 0x80, 0, Font::Bold, text, "");
+    }
+    pub fn width_bold(&self, text: &str) -> i32 { self.fonts.width(text, Font::Bold) + 4 }
+    /// A field that shows a colour or a picture and can be clicked.
+    pub fn field(&self, id: u16, area: Area, sunken: bool, tip: &str) {
+        self.add(id, win::STATIC, area, SS_OWNERDRAW | 0x100 | if sunken { 0x1000 } else { 0 }, 0, Font::Normal, "", tip);
+        self.show_in(id, Shown::Nothing);
+    }
+    pub fn show_in(&self, id: u16, what: Shown) {
+        let (h, new) = (self.item(id), Box::new(what));
+        if h.is_invalid() { return; }
+        // SAFETY: the box stays at its address until the field shows another one or is gone.
+        unsafe {
+            SetWindowLongPtrW(h, GWLP_USERDATA, &*new as *const Shown as isize);
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+        self.shown.borrow_mut().insert(id, new);
     }
     /// An icon that can be clicked.
     pub fn icon(&self, id: u16, (x, y): (i32, i32), icon: Icon) {
@@ -350,6 +379,7 @@ fn knob_near(h: HWND, x: i32, y: i32) -> Option<HWND> {
 }
 
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(r) = skin::message(h, msg, w, l, LINKS, |_| false) { return r; }
     let owner = HWND(GetPropW(h, OWNER).0);
     let kind = GetWindowLongPtrW(h, GWLP_USERDATA) as usize;
     let tell = |id: u16, code: u16, value: isize| if kind != 0 { win::post(owner, EVENT, kind << 32 | (code as usize) << 16 | id as usize, value) };
@@ -401,6 +431,17 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let _ = ReleaseCapture();
             // Moves the window as if its title was held.
             win::post(h, WM_SYSCOMMAND, (SC_MOVE | HTCAPTION) as usize, 0);
+            return LRESULT(1);
+        }
+        WM_DRAWITEM => {
+            let d = &*(l.0 as *const DRAWITEMSTRUCT);
+            let (look, r) = (skin::look(), d.rcItem);
+            FillRect(d.hDC, &r, look.back());
+            match (GetWindowLongPtrW(d.hwndItem, GWLP_USERDATA) as *const Shown).as_ref() {
+                Some(Shown::Color(c)) => { FillRect(d.hDC, &r, look.brush(*c)); }
+                Some(Shown::Picture(p)) => p.draw(d.hDC, (r.right - p.w) / 2, (r.bottom - p.h) / 2, 255),
+                _ => {}
+            }
             return LRESULT(1);
         }
         WM_NCDESTROY => {

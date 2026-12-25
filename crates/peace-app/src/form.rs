@@ -1,5 +1,5 @@
 //! Small dialogs: a list of controls, shown until one of them closes the dialog.
-use crate::{layout::Font, win::{self, Fonts}};
+use crate::{layout::Font, skin, win::{self, Fonts}};
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -105,10 +105,17 @@ pub fn set_checked(h: HWND, id: u16, on: bool) {
 }
 
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
+    if let Some(r) = skin::message(h, msg, w, l, 0..0, |_| false) {
+        // Brushes are returned themselves, everything else goes this way.
+        if msg != WM_NOTIFY { return r.0; }
+        SetWindowLongPtrW(h, WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32), r.0);
+        return 1;
+    }
     if msg == WM_INITDIALOG {
         SetWindowLongPtrW(h, GWLP_USERDATA, l.0);
         let form = &mut *(l.0 as *mut Form);
         form.create(h);
+        skin::dress_new_window(h);
         (form.act)(h, 0, 0);
         return 0;
     }
@@ -153,6 +160,7 @@ pub fn filters(owner: HWND, at: POINT, band_w: i32, fonts: &Fonts, choices: &[(i
 }
 
 unsafe extern "system" fn popup(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(r) = skin::message(h, msg, w, l, 0..0, |_| false) { return r; }
     match msg {
         WM_COMMAND if (w.0 as u16) >= 100 => {
             if let Result::Ok(owner) = GetWindow(h, GW_OWNER) { win::post(owner, CHOSEN, (w.0 as u16 - 100) as usize, 0); }

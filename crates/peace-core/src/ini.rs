@@ -45,6 +45,15 @@ impl Ini {
         }
     }
 
+    /// Every section, key and value.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.sections.iter().flat_map(|(s, keys)| keys.iter().map(move |(k, v)| (s.as_str(), k.as_str(), v.as_str())))
+    }
+
+    pub fn text(&self) -> String {
+        self.sections.iter().map(|(s, keys)| format!("[{s}]\r\n{}", keys.iter().map(|(k, v)| format!("{k}={v}\r\n")).collect::<String>())).collect()
+    }
+
     pub fn string(&self, section: &str, key: &str) -> String {
         self.get(section, key).unwrap_or("").to_string()
     }
@@ -122,6 +131,8 @@ mod tests {
         i.set("s", "KEY", "5");
         i.set("New", "a", "b");
         assert_eq!((i.get("S", "key"), i.get("new", "A")), (Some("5"), Some("b")));
+        let again = Ini::parse(&i.text());
+        assert!(again.all().eq(i.all()));
     }
     #[test]
     fn unicode_round_trip() {

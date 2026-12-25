@@ -13,6 +13,7 @@ use crate::{
     level, measure,
     panel::{self, Panel},
     picture::{Icon, Pictures, FILTERS},
+    skin::{self, Look},
     state::State,
     store::{self, Store},
     win::{self, Fonts},
@@ -35,6 +36,7 @@ pub mod commands;
 pub mod effects;
 pub mod extras;
 pub mod keys;
+pub mod look;
 pub mod settings;
 pub mod tray;
 pub mod volume;
@@ -54,7 +56,7 @@ const WHEEL: u32 = WM_APP + 11;
 const WRITTEN: u32 = WM_APP + 12;
 
 /// Missing in the windows crate.
-const TBM_GETPOS: u32 = WM_USER;
+pub const TBM_GETPOS: u32 = WM_USER;
 const TEXT_CALLBACK: *mut u16 = -1isize as _;
 
 const SAVE_TIMER: usize = 1;
@@ -233,15 +235,18 @@ fn after(hwnd: HWND) {
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         // Answered without the App, which is busy when it changes a label itself.
-        WM_CTLCOLORSTATIC => {
-            let id = GetDlgCtrlID(HWND(l.0 as _)) as u16;
-            let color = (id == id::ERROR).then_some(0x0000_00FF);
-            if let Some(color) = color {
-                let dc = HDC(w.0 as _);
-                SetTextColor(dc, COLORREF(color));
-                SetBkColor(dc, COLORREF(GetSysColor(COLOR_BTNFACE)));
-                return LRESULT(GetSysColorBrush(COLOR_BTNFACE).0 as isize);
-            }
+        WM_CTLCOLORSTATIC if GetDlgCtrlID(HWND(l.0 as _)) as u16 == id::ERROR => {
+            let (dc, back) = (HDC(w.0 as _), skin::look().back());
+            SetTextColor(dc, COLORREF(0x0000_00FF));
+            SetBkMode(dc, TRANSPARENT);
+            return LRESULT(back.0 as isize);
+        }
+        WM_CTLCOLORSTATIC | WM_NOTIFY => {
+            let which = |h: HWND| match GetDlgCtrlID(h) as u16 {
+                id::PREAMP_SLIDER => Some((None, true)),
+                id => band_of(id).filter(|b| b.1 == id::SLIDER).map(|b| (Some(b.0), true)),
+            };
+            if let Some(r) = skin::slider_message(msg, l, which) { return r; }
         }
         WM_DESTROY => {
             let app = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *mut RefCell<App>;
@@ -252,6 +257,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         _ => {}
     }
+    if let Some(r) = skin::message(h, msg, w, l, 0..0, layout::flat) { return r; }
     let done = with(h, |app| app.message(msg, w.0, l.0)).flatten();
     after(h);
     done.map_or_else(|| DefWindowProcW(h, msg, w, l), LRESULT)
@@ -273,6 +279,8 @@ unsafe extern "system" fn child(h: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usi
     LRESULT(0)
 }
 
+thread_local! { static BIG_ICONS: RefCell<HashMap<&'static str, isize>> = RefCell::default(); }
+
 impl App {
     fn new(hwnd: HWND, options: Options, icon: Icon) -> Self {
         let store = Store::open(options.dir);
@@ -281,11 +289,13 @@ impl App {
         let included = store.included();
         let state = State::new(store, writer);
         let ini = &state.settings;
+        skin::choose(Look::new(ini, &state.store.dir));
+        skin::dress_new_window(hwnd);
         let texts = Texts::new(options.language.as_deref().or(ini.get("General", "Language")).unwrap_or("English"));
         let number = |section, key, default| ini.number(section, key, default);
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
-            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
+            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
             sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
@@ -412,6 +422,41 @@ impl App {
         if picture != 0 { win::send(h, set, IMAGE_BITMAP.0 as usize, picture); }
     }
 
+    /// After another choice of colours or another theme.
+    pub fn new_look(&mut self) {
+        skin::choose(Look::new(&self.state.settings, &self.state.store.dir));
+        let look = skin::look();
+        crate::knob::forget();
+        self.sizes = Sizes::from_settings(&self.state.settings);
+        let old = std::mem::replace(&mut self.pictures, Pictures::new(&look));
+        self.show_big_icon(None);
+        // SAFETY: no control shows these any more.
+        for b in BIG_ICONS.take().into_values() { unsafe { let _ = DeleteObject(HGDIOBJ(b as _)); } }
+        let icon = std::mem::replace(&mut self.icon, Icon::new("red", 32));
+        for h in self.panels.iter().map(|p| p.hwnd).chain([self.graph]).filter(|h| !h.is_invalid()) { self.show_icon(h, &self.icon); }
+        self.keep_icon(icon);
+        (self.color_shown, self.osd) = ("", None);
+        self.fill_icon();
+        for (i, h) in &self.controls {
+            if i.class == Class::Static && i.id != id::ICON {
+                // The label showed a copy of the picture when that has transparent parts.
+                let Some(new) = self.picture_of(i.id).map(|n| self.pictures.get(&n)) else { continue };
+                let shown = win::send(*h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, new);
+                // SAFETY: nobody else knows the copy.
+                if shown != 0 && !old.owns(shown) { unsafe { let _ = DeleteObject(HGDIOBJ(shown as _)); } }
+            } else if i.class == Class::Button { self.set_picture(i, *h); }
+        }
+        self.tray_look();
+        self.rebuild();
+        for h in std::iter::once(self.hwnd).chain(self.panels.iter().map(|p| p.hwnd)) {
+            for c in win::children(h) {
+                if matches!(skin::class(c).as_str(), "PeaceRsKnob" | "PeaceRsLevel") { win::send(c, WM_THEMECHANGED, 0, 0); }
+            }
+            look.dress_all(h);
+        }
+        if !self.graph.is_invalid() { look.dress_all(self.graph); }
+    }
+
     fn set_up_slider(&self, h: HWND, control: u16, thumb: i32) {
         let set = |msg, value: i32| { win::send(h, msg, 0, value as isize); };
         let range = |limit: i32, low: i32| {
@@ -442,8 +487,7 @@ impl App {
 
     /// The icon of a configuration, 48 x 48, on the colour of the window.
     fn big_icon(name: &'static str) -> HBITMAP {
-        thread_local! { static ICONS: RefCell<HashMap<&'static str, isize>> = RefCell::default(); }
-        HBITMAP(ICONS.with_borrow_mut(|all| *all.entry(name).or_insert_with(|| {
+        HBITMAP(BIG_ICONS.with_borrow_mut(|all| *all.entry(name).or_insert_with(|| {
             let icon = Icon::new(name, 48);
             // SAFETY: the bitmap is kept for the whole run, everything else is released.
             unsafe {
@@ -451,7 +495,7 @@ impl App {
                 let dc = CreateCompatibleDC(Some(screen));
                 let bitmap = CreateCompatibleBitmap(screen, 48, 48);
                 let old = SelectObject(dc, bitmap.into());
-                FillRect(dc, &RECT { left: 0, top: 0, right: 48, bottom: 48 }, GetSysColorBrush(COLOR_BTNFACE));
+                FillRect(dc, &RECT { left: 0, top: 0, right: 48, bottom: 48 }, skin::look().back());
                 let _ = DrawIconEx(dc, 0, 0, icon.0, 48, 48, 0, None, DI_NORMAL);
                 SelectObject(dc, old);
                 let _ = DeleteDC(dc);
@@ -467,10 +511,27 @@ impl App {
         if name == self.color_shown { return; }
         self.color_shown = name;
         let icon = Icon::new(name, 32);
-        for size in [ICON_BIG, ICON_SMALL] { win::send(self.hwnd, WM_SETICON, size as usize, icon.0.0 as isize); }
-        // Windows may still draw the last one, so they are kept until the end.
+        self.show_icon(self.hwnd, &icon);
+        self.keep_icon(icon);
+        self.show_big_icon(Some(name));
+    }
+
+    fn show_icon(&self, h: HWND, icon: &Icon) {
+        for size in [ICON_BIG, ICON_SMALL] { win::send(h, WM_SETICON, size as usize, icon.0.0 as isize); }
+    }
+
+    /// Windows may still draw the last icons, so some stay for a while.
+    fn keep_icon(&mut self, icon: Icon) {
         self.icons.push(icon);
-        if let Some(h) = self.item(id::ICON) { win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, Self::big_icon(name).0 as isize); }
+        if self.icons.len() > 4 { self.icons.remove(0); }
+    }
+
+    fn show_big_icon(&self, name: Option<&'static str>) {
+        let Some(h) = self.item(id::ICON) else { return };
+        let shown = win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, name.map_or(0, |n| Self::big_icon(n).0 as isize));
+        // The label showed a copy, which is left to us like those of the other pictures.
+        // SAFETY: nobody else knows the copy.
+        if shown != 0 && !BIG_ICONS.with_borrow(|all| all.values().any(|b| *b == shown)) { unsafe { let _ = DeleteObject(HGDIOBJ(shown as _)); } }
     }
 
     fn picture_of(&self, control: u16) -> Option<String> {
@@ -480,7 +541,7 @@ impl App {
             id::SWITCH_OFF => return Some(format!("off{n}")),
             id::SPEAKER_ON => "speakeron", id::SPEAKER_OFF => "speakeroff", id::DETACH => "preampshow", id::ATTACH => "preamphide",
             id::GEQ_OFF => "GraphicEQoff", id::GEQ_ON => "GraphicEQon", id::IMPORT => "importfile", id::AUTOEQ => "AutoEQ",
-            id::DOWN => "arrowdown", id::UP => "arrowup", id::LEFT | id::BAND_LEFT => "arrowleft", id::RIGHT | id::BAND_RIGHT => "arrowright",
+            id::DOWN => "arrowdown", id::UP => "arrowup", id::LEFT => "arrowleft", id::RIGHT => "arrowright", id::BAND_LEFT => "bandleft", id::BAND_RIGHT => "bandright",
             id::SPEAKER_TOGGLE => "speakertoggle", id::SPEAKER_ADD => "speakeradd", id::SPEAKER_CHANGE => "speakerchange", id::SPEAKER_REMOVE => "speakerremove",
             id::SPEAKER_COPY => "speakercopy", id::SPEAKER_PASTE => "speakerpaste", id::EFFECTS_ON | id::COMMANDS_ON => "changed", id::GRAPH => "graphshow", id::TEST => "headphones",
             id::MORE => "plus", id::LESS => "minus", id::NO_PEAK => "nopeak", id::PEAK => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
@@ -543,6 +604,10 @@ impl App {
 
     /// Shows the values of the current speaker.
     fn fill_speaker(&self) {
+        if skin::slider_colors(&self.state.config.slider_props) {
+            // SAFETY: plain window call.
+            for h in (0..MAX_BANDS).filter_map(|i| self.item(band(i, id::SLIDER))) { unsafe { let _ = InvalidateRect(Some(h), None, true); } }
+        }
         let s = self.state.speaker();
         self.set(id::PREAMP, &num::text(s.preamp));
         self.slide(id::PREAMP_SLIDER, (s.preamp * PER_DB).round() as i32);
@@ -1092,6 +1157,7 @@ impl App {
             id::EXPORT => self.open_export(),
             id::SAVE => self.save_dialog(),
             id::SETTINGS => self.open_settings(),
+            id::ICON => self.open_themes(),
             id::HOTKEY => self.open_hotkey(),
             id::DETACH | id::ATTACH => self.detach_volume(control == id::DETACH),
             id::RENAME => self.rename_dialog(),

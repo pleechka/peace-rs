@@ -99,7 +99,7 @@ const CHECKS: [Check; 27] = [
     check(EMPTY, 465, 230, 1283, 1284, "Empty on Leave", false),
     check(DEVICE_WARNING, 15, 260, 1382, 1383, "Show Device Installed", true),
     check(COPIES, 15, 317, 1356, 1357, "Back up Configurations", true),
-    check(IMPAIRED, 15, 346, 1213, 1214, "Visual Impaired", false),
+    check(IMPAIRED, 15, 344, 1213, 1214, "Visual Impaired", false),
     check(TRAY_ON, 15, 54, 1260, 1261, "Tray Active", true),
     // The setting says the opposite: whether the window is shown at the start.
     check(TRAY_ON + 1, 15, 84, 1270, 1271, "Show Main GUI", true),
@@ -186,7 +186,7 @@ const FONTS: [&str; 27] = [
     "Lucida Console", "Lucida Sans", "Lucida Sans Typewriter", "Microsoft Sans Serif", "Nirmala UI", "Palatino Linotype", "Segoe Print", "Segoe UI", "Sitka Banner", "Sylfaen", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana",
 ];
 /// What is not there yet is shown, but cannot be used.
-const LATER: [u16; 10] = [SHOW_MODE, NEWER, NEWER_WHEN, WINDOWS_UPDATED, DEVICE_WARNING, IMPAIRED, TRACE, LOG, TRANSLATE, LOOK];
+const LATER: [u16; 9] = [SHOW_MODE, NEWER, NEWER_WHEN, WINDOWS_UPDATED, DEVICE_WARNING, IMPAIRED, TRACE, LOG, TRANSLATE];
 const KEPT: &str = "Peace-rs automatic configurations backup";
 
 /// What the window knows beyond its fields.
@@ -284,7 +284,7 @@ impl App {
             frame(LINES[1], x + w, (890 - x - w).max(1));
             x += w + 5;
         }
-        p.add(FRAME, win::STATIC, (10, 38, 880, 325), 0x12, 0, Font::Normal, "", "");
+        p.add(FRAME, win::STATIC, (10, 38, 880, 329), 0x12, 0, Font::Normal, "", "");
     }
 
     fn build_fields(&self, p: &Panel) {
@@ -612,6 +612,7 @@ impl App {
             (SHORTCUT, 0) => self.desktop_shortcut(),
             (STARTUP, 0) => self.toggle_startup(),
             (DEFAULTS, 0) => self.default_settings(),
+            (LOOK, 0) => self.open_look(),
             (LANGUAGE, CHOSEN) => self.choose_language(),
             (TRAY_ON, 0) => self.fill_dependent(),
             (id, 0 | CHOSEN) if (KEYS_AT + 10..KEYS_AT + 60).contains(&id) => self.keep_modifier((id - KEYS_AT) / 10),
@@ -713,7 +714,7 @@ impl App {
 
     // ------------------------------------------------------------ folders and backups
 
-    fn choose_folder(&mut self, title: &str, start: &Path) -> Option<PathBuf> {
+    pub(super) fn choose_folder(&mut self, title: &str, start: &Path) -> Option<PathBuf> {
         if let Some(a) = &mut self.answers { return (!a.is_empty()).then(|| a.remove(0).into()); }
         let owner = self.dialog_start();
         // SAFETY: plain COM calls; the strings outlive them.

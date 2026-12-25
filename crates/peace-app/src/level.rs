@@ -1,7 +1,7 @@
 //! The level bar. Windows' own progress bar animates: it lags behind the sound
 //! and redraws all the time. This one looks the same but only paints the part
-//! that changed, once for every pixel the level moves.
-use crate::win;
+//! that changed, once for every pixel the level moves. Themes bring pictures for it.
+use crate::{skin, win};
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -40,14 +40,18 @@ impl Bar {
         // SAFETY: everything created here is released in `drop`, except the theme and screen handles released below.
         unsafe {
             let screen = GetDC(Some(h));
-            let theme = OpenThemeData(Some(h), w!("PROGRESS"));
+            let look = skin::look();
+            let pictures = look.level_pictures((r.right, r.bottom));
+            let theme = if pictures.is_some() { HTHEME::default() } else { OpenThemeData(Some(h), w!("PROGRESS")) };
             let mut bar = Bar { length: 0, size: r, dc: [HDC::default(); 2], bitmap: [HBITMAP::default(); 2], old: [HGDIOBJ::default(); 2], paints: 0 };
             for full in 0..2 {
                 bar.dc[full] = CreateCompatibleDC(Some(screen));
                 bar.bitmap[full] = CreateCompatibleBitmap(screen, r.right.max(1), r.bottom.max(1));
                 bar.old[full] = SelectObject(bar.dc[full], bar.bitmap[full].into());
-                FillRect(bar.dc[full], &r, GetSysColorBrush(COLOR_BTNFACE));
-                if theme.is_invalid() {
+                FillRect(bar.dc[full], &r, look.back());
+                if let Some(p) = &pictures {
+                    p[full].draw(bar.dc[full], 0, 0, 255);
+                } else if theme.is_invalid() {
                     let inner = RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 };
                     FillRect(bar.dc[full], &r, GetSysColorBrush(COLOR_BTNSHADOW));
                     FillRect(bar.dc[full], &inner, GetSysColorBrush(if full == 1 { COLOR_HIGHLIGHT } else { COLOR_WINDOW }));

@@ -7,7 +7,7 @@ use peace_core::ini::Ini;
 pub enum Class { Static, Edit, Button, Slider, List, Combo, UpDown, Level }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Font { Normal, Small, Link, Tiny, List = 5 }
+pub enum Font { Normal, Small, Link, Tiny, List = 5, Bold }
 
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -146,6 +146,12 @@ impl Builder<'_> {
     fn image(&mut self, id: u16, x: i32, y: i32, (w, h): (i32, i32), visible: bool, text: &str) {
         self.add(id, Class::Button, (x, y, w, h), visible, 0x0001_0080, 0, Font::Normal, text);
     }
+}
+
+/// Buttons that are only their picture when the program has its own colours.
+pub fn flat(control: u16) -> bool {
+    use id::*;
+    matches!(control, DETACH | ATTACH | DOWN | UP | LEFT | RIGHT | AUTOMATION | MIDI | WIDE_LIST) || control == SMALL_VIEW || (SPEAKER_TOGGLE..=SPEAKER_PASTE).contains(&control) && control != SPEAKERS
 }
 
 pub fn build(p: &Params) -> Layout {

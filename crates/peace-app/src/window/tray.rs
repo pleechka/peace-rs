@@ -16,7 +16,7 @@ const PRESETS: usize = 1000;
 
 impl App {
     pub(super) fn tray_active(&self) -> bool { self.state.settings.number("General", "Tray Active", 1.0) != 0.0 }
-    fn setting(&self, key: &str, default: f64) -> bool { self.state.settings.number("General", key, default) == 1.0 }
+    pub(super) fn setting(&self, key: &str, default: f64) -> bool { self.state.settings.number("General", key, default) == 1.0 }
 
     /// The colour the current configuration wants.
     pub(super) fn color(&self) -> &'static str { COLORS.get(self.state.config.icon as usize).copied().unwrap_or(COLORS[0]) }
@@ -69,6 +69,9 @@ impl App {
         self.tray = Some(new);
         self.notify_icon(NIM_MODIFY, None);
     }
+
+    /// The icon has the same name, but another theme brings another picture.
+    pub(super) fn tray_look(&self) { if self.tray.is_some() { self.notify_icon(NIM_MODIFY, None); } }
 
     /// A message beside the icon, if the user wants them.
     pub(super) fn tray_note(&mut self, text: &str) {

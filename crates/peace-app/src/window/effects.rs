@@ -168,6 +168,7 @@ impl App {
             Kind::TrayVolume | Kind::Volume | Kind::Balance => self.volume_event(e),
             Kind::Hotkey | Kind::Save => self.key_event(e),
             Kind::Settings | Kind::SliderKeys => self.settings_event(e),
+            Kind::Look | Kind::Themes => self.look_event(e),
         }
     }
 

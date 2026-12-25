@@ -1,6 +1,6 @@
 //! The rotary knobs and switches of Peace's effect windows as one control.
 //! A knob tells its parent every new value with `CHANGED`.
-use crate::{picture::GdiPlus, win};
+use crate::{picture::GdiPlus, skin::{self, Look}, win};
 use peace_core::num;
 use std::{cell::RefCell, rc::{Rc, Weak}};
 use windows::{
@@ -49,6 +49,8 @@ struct Knob {
     off: bool,
     /// Height of the mouse and the value where the turning began.
     drag: Option<(i32, f64)>,
+    /// Pictures left of the animation that follows turning; only themes have one.
+    left: usize,
     images: Rc<Images>,
 }
 
@@ -59,27 +61,64 @@ const FILES: [(&str, &[u8]); 19] = images![
 ];
 
 /// Pictures all knobs share; they are freed with the last one.
-struct Images { list: Vec<*mut GpBitmap>, _gdi: GdiPlus }
+struct Images { list: Vec<*mut GpBitmap>, animation: Vec<*mut GpBitmap>, _gdi: GdiPlus }
+
+/// What a theme calls a picture.
+fn theme_name(name: &str) -> String {
+    let pairs = [("knobdialback", "dialback"), ("knobdialfront", "dial"), ("knobfront", "dialfront"), ("knobo", "dialo"), ("switchfront", "switch")];
+    let own = pairs.iter().find_map(|(from, to)| Some(format!("{to}{}", name.strip_prefix(from)?)));
+    format!("{}.png", own.unwrap_or_else(|| name.into()))
+}
+
+/// The picture of the theme, or ours. Knobs with their start value in the middle
+/// look different only when the theme has all three pictures for that.
+fn file(look: &Look, name: &str, own: &[u8]) -> Vec<u8> {
+    const MIDDLE: [&str; 3] = ["dialback0.png", "dial0.png", "dialfront0.png"];
+    let get = |n: &str| look.theme_file(n);
+    let Some(plain) = name.strip_suffix('0') else { return get(&theme_name(name)).unwrap_or_else(|| own.into()) };
+    if MIDDLE.iter().all(|n| get(n).is_some()) { return get(&theme_name(name)).unwrap_or_default(); }
+    if MIDDLE.iter().any(|n| get(&n.replace('0', "")).is_some()) {
+        return get(&theme_name(plain)).or_else(|| FILES.iter().find(|f| f.0 == plain).map(|f| f.1.into())).unwrap_or_default();
+    }
+    own.into()
+}
+
+thread_local! { static IMAGES: RefCell<Weak<Images>> = const { RefCell::new(Weak::new()) }; }
+
+/// After a theme was installed or removed. Knobs on the screen need WM_THEMECHANGED as well.
+pub fn forget() { IMAGES.set(Weak::new()); }
 
 impl Images {
     fn shared() -> Rc<Images> {
-        thread_local! { static IMAGES: RefCell<Weak<Images>> = const { RefCell::new(Weak::new()) }; }
         IMAGES.with_borrow_mut(|weak| weak.upgrade().unwrap_or_else(|| {
-            let _gdi = GdiPlus::start();
-            let list = FILES.iter().map(|(_, data)| {
+            let (_gdi, look) = (GdiPlus::start(), skin::look());
+            let load = |data: &[u8]| {
                 let mut image = std::ptr::null_mut();
                 // SAFETY: the stream copies the data and the image keeps the stream.
                 unsafe { if let Some(stream) = SHCreateMemStream(Some(data)) { GdipCreateBitmapFromStream(&stream, &mut image); } }
                 image
-            }).collect();
-            let images = Rc::new(Images { list, _gdi });
+            };
+            let list = FILES.iter().map(|(name, data)| load(&file(&look, name, data))).collect();
+            let animation = (1..100).map_while(|n| look.theme_file(&format!("dialani{n}.png"))).map(|d| load(&d)).collect();
+            let images = Rc::new(Images { list, animation, _gdi });
             *weak = Rc::downgrade(&images);
             images
         }))
     }
+    fn size(&self, name: &str) -> (i32, i32) {
+        let (mut w, mut h) = (0, 0);
+        if let Some(image) = FILES.iter().position(|f| f.0 == name).map(|i| self.list[i]).filter(|i| !i.is_null()) {
+            // SAFETY: the image lives as long as `self`.
+            unsafe { GdipGetImageWidth(image as _, &mut w); GdipGetImageHeight(image as _, &mut h); }
+        }
+        (w as i32, h as i32)
+    }
     /// Draws a picture with its middle at `x`, `y`.
     fn draw(&self, g: *mut GpGraphics, name: &str, x: f32, y: f32) {
-        let Some(image) = FILES.iter().position(|f| f.0 == name).map(|i| self.list[i]).filter(|i| !i.is_null()) else { return };
+        if let Some(i) = FILES.iter().position(|f| f.0 == name) { self.draw_image(g, self.list[i], x, y); }
+    }
+    fn draw_image(&self, g: *mut GpGraphics, image: *mut GpBitmap, x: f32, y: f32) {
+        if image.is_null() { return; }
         let (mut w, mut h) = (0, 0);
         // SAFETY: the image lives as long as `self`.
         unsafe {
@@ -93,15 +132,15 @@ impl Images {
 impl Drop for Images {
     fn drop(&mut self) {
         // SAFETY: created in `shared`, and GDI+ is still loaded.
-        for i in &self.list { if !i.is_null() { unsafe { GdipDisposeImage(*i as _); } } }
+        for i in self.list.iter().chain(&self.animation) { if !i.is_null() { unsafe { GdipDisposeImage(*i as _); } } }
     }
 }
 
 pub fn create(parent: HWND, id: u16, (x, y): (i32, i32), setup: Setup) -> HWND {
     win::register(CLASS, Some(procedure), HICON::default());
-    let (w, h) = match setup.kind { Kind::Switch { .. } => SWITCH, Kind::Dial { .. } => (DIAL, DIAL) };
-    let tips = setup.tips;
-    let knob = Box::into_raw(Box::new(RefCell::new(Knob { value: setup.default, off: false, drag: None, images: Images::shared(), setup })));
+    let (tips, images) = (setup.tips, Images::shared());
+    let (x, y, w, h) = area((x, y), &setup.kind, &images);
+    let knob = Box::into_raw(Box::new(RefCell::new(Knob { value: setup.default, off: false, drag: None, left: 0, images, setup })));
     // SAFETY: the window owns the knob from WM_NCCREATE to WM_NCDESTROY.
     unsafe {
         let window = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, None, WS_CHILD | WS_VISIBLE | WS_TABSTOP, x, y, w, h, Some(parent), Some(HMENU(id as usize as _)), Some(win::instance()), Some(knob as _)).unwrap_or_default();
@@ -109,6 +148,15 @@ pub fn create(parent: HWND, id: u16, (x, y): (i32, i32), setup: Setup) -> HWND {
         with(window, |k| k.describe(window));
         window
     }
+}
+
+/// The window of a knob: larger around the same middle when a theme has larger pictures.
+fn area((x, y): (i32, i32), kind: &Kind, images: &Images) -> (i32, i32, i32, i32) {
+    let ((w, h), back) = match kind { Kind::Switch { .. } => (SWITCH, "switchback"), Kind::Dial { .. } => ((DIAL, DIAL), "knobdialback") };
+    let size = images.size(back);
+    let more = |own: i32, new: i32| (new - own + 1).max(0) / 2;
+    let (mx, my) = (more(w, size.0), more(h, size.1));
+    (x - mx, y - my, w + 2 * mx, h + 2 * my)
 }
 
 /// Shows a value. A disabled knob keeps it but looks grey.
@@ -205,7 +253,7 @@ impl Knob {
         let grey = if on { "" } else { "disabled" };
         // SAFETY: the graphics object is released at the end.
         unsafe {
-            FillRect(dc, &r, GetSysColorBrush(COLOR_BTNFACE));
+            FillRect(dc, &r, skin::look().back());
             let mut g = std::ptr::null_mut();
             GdipCreateFromHDC(dc, &mut g);
             GdipSetSmoothingMode(g, SmoothingModeHighQuality);
@@ -216,7 +264,7 @@ impl Knob {
                     self.images.draw(g, &format!("switchback{grey}"), x, y);
                     let place = if !three && self.value > 0.0 { 2 } else { self.value as usize };
                     let front = match (green, self.value > 0.0) { (false, _) => "", (true, true) => "on", (true, false) => "off" };
-                    self.images.draw(g, &format!("switchfront{front}{grey}"), [11.0, 19.0, 28.0][place.min(2)], y);
+                    self.images.draw(g, &format!("switchfront{front}{grey}"), x + [-8.0, 0.0, 9.0][place.min(2)] * self.images.size("switchback").0 as f32 / SWITCH.0 as f32, y);
                 }
                 Kind::Dial { low, high, angle, .. } => {
                     let middle = if on && self.setup.default - low == high - self.setup.default { "0" } else { "" };
@@ -229,6 +277,7 @@ impl Knob {
                     };
                     rotated(&format!("knobdialback{middle}{grey}"));
                     self.images.draw(g, &format!("knobfront{middle}{grey}"), x, y);
+                    if let Some(frame) = self.left.checked_sub(1).and_then(|n| self.images.animation.get(n)) { self.images.draw_image(g, *frame, x, y); }
                     if on && self.off {
                         self.images.draw(g, "knoboff", x, y);
                     } else {
@@ -273,7 +322,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             k.change(h, turned(start, from - y, low, high, step, exponential, pixels));
         }),
         WM_LBUTTONUP => {
-            with(h, |k| k.drag = None);
+            with(h, |k| if k.drag.take().is_some() && !k.images.animation.is_empty() {
+                k.left = k.images.animation.len();
+                SetTimer(Some(h), 1, 50, None);
+            });
             let _ = ReleaseCapture();
             Some(())
         }
@@ -287,6 +339,22 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             _ => None,
         },
         WM_GETDLGCODE => return LRESULT(DLGC_WANTARROWS as isize),
+        WM_TIMER => with(h, |k| {
+            k.left = k.left.saturating_sub(1);
+            if k.left == 0 { let _ = KillTimer(Some(h), 1); }
+            let _ = InvalidateRect(Some(h), None, false);
+        }),
+        WM_THEMECHANGED => {
+            let r = win::area_in(GetParent(h).unwrap_or_default(), h);
+            let new = with(h, |k| {
+                let ((w, height), from) = (match k.setup.kind { Kind::Switch { .. } => SWITCH, Kind::Dial { .. } => (DIAL, DIAL) }, (r.right - r.left, r.bottom - r.top));
+                (k.images, k.left) = (Images::shared(), 0);
+                area((r.left + (from.0 - w) / 2, r.top + (from.1 - height) / 2), &k.setup.kind, &k.images)
+            });
+            if let Some((x, y, w, height)) = new { let _ = SetWindowPos(h, None, x, y, w, height, SWP_NOZORDER | SWP_NOACTIVATE); }
+            let _ = InvalidateRect(Some(h), None, false);
+            None
+        }
         WM_ENABLE => { let _ = InvalidateRect(Some(h), None, false); None }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {

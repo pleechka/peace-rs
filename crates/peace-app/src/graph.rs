@@ -66,7 +66,7 @@ impl Graph {
         let y_of = |g: f64| MARGIN.1 as f64 + h as f64 / 2.0 * (1.0 - g.clamp(-limit, limit) / limit);
         // SAFETY: every object is released before the end; the fonts outlive this window.
         unsafe {
-            FillRect(dc, &size, GetSysColorBrush(COLOR_BTNFACE));
+            FillRect(dc, &size, crate::skin::look().back());
             let old = SelectObject(dc, (*self.fonts).get(Font::Normal).into());
             SetBkMode(dc, TRANSPARENT);
             let mut g = std::ptr::null_mut();

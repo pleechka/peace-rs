@@ -63,7 +63,7 @@ pub fn show(h: HWND, visible: bool) {
 }
 
 pub fn enable(h: HWND, on: bool) {
-    if (style(h) & WS_DISABLED.0 == 0) != on {
+    if !crate::skin::enable(h, on) && (style(h) & WS_DISABLED.0 == 0) != on {
         // SAFETY: plain window call.
         unsafe { let _ = EnableWindow(h, on); }
     }
@@ -138,23 +138,25 @@ pub fn frame(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> (i32, i32, i32, i32) {
 }
 
 /// The fonts of the window, freed with it.
-pub struct Fonts([HFONT; 6]);
+pub struct Fonts([HFONT; 7]);
 
 impl Fonts {
     /// The size in points, and the font of the list of configurations if it has its own.
     pub fn new(size: f64, list: &str) -> Self {
         let scale = size / 8.5;
-        let font = |height: i32, underline, quality, face: &str| {
-            let mut f = LOGFONTW { lfHeight: (height as f64 * scale).round() as i32, lfWeight: 400, lfUnderline: underline, lfCharSet: DEFAULT_CHARSET, lfQuality: quality, ..Default::default() };
+        let font_of = |height: i32, weight, underline, quality, face: &str| {
+            let mut f = LOGFONTW { lfHeight: (height as f64 * scale).round() as i32, lfWeight: weight, lfUnderline: underline, lfCharSet: DEFAULT_CHARSET, lfQuality: quality, ..Default::default() };
             for (to, from) in f.lfFaceName.iter_mut().zip(face.encode_utf16()) { *to = from as _; }
             // SAFETY: the description outlives the call.
             unsafe { CreateFontIndirectW(&f) }
         };
+        let font = |height, underline, quality, face: &str| font_of(height, 400, underline, quality, face);
         // The same fonts AutoIt creates for Peace.
         Fonts([
             font(-11, 0, DEFAULT_QUALITY, "MS Shell Dlg"), font(-10, 0, PROOF_QUALITY, ""), font(-11, 1, PROOF_QUALITY, ""),
             font(-9, 0, PROOF_QUALITY, ""), font(-12, 0, DEFAULT_QUALITY, "Consolas"),
             font(-11, 0, DEFAULT_QUALITY, if list.is_empty() { "MS Shell Dlg" } else { list }),
+            font_of(-12, 700, 0, DEFAULT_QUALITY, "MS Shell Dlg"),
         ])
     }
     pub fn get(&self, f: Font) -> HFONT {
@@ -205,6 +207,7 @@ pub fn control(parent: HWND, id: u16, class: PCWSTR, text: &str, (x, y, cx, cy):
     // A list cuts its height to whole lines, at first with the wrong font.
     // SAFETY: plain window call.
     unsafe { let _ = SetWindowPos(h, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE); }
+    crate::skin::dress_new(h);
     h
 }
 
