@@ -39,10 +39,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import }
 
 impl Kind {
-    const ALL: [Kind; 28] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave];
+    const ALL: [Kind; 30] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -51,8 +51,8 @@ impl Kind {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
             Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
-            Kind::Translate => "Translation", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave => "",
+            Kind::Translate => "Translation", Kind::Import => "Import", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq => "",
         }
     }
     /// All windows whose place is remembered.
@@ -60,7 +60,7 @@ impl Kind {
     /// Disappears when something else is clicked.
     fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider | Kind::GraphSelect) }
     /// Appears beside the mouse instead of in the middle.
-    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave) }
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
@@ -220,6 +220,39 @@ impl Panel {
         win::send(h, LB_SETHORIZONTALEXTENT, lines.iter().map(|l| self.width(l)).max().unwrap_or(0) as usize, 0);
         h
     }
+    /// A table for thousands of lines. It asks for their texts when it shows them; `rows` tells where from.
+    pub fn table(&self, id: u16, area: Area, columns: &[(&str, i32)], tip: &str) {
+        let h = self.add(id, WC_LISTVIEWW, area, 0x0001_0000 | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_OWNERDATA, 0x200, Font::Normal, "", tip);
+        win::send(h, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize);
+        for (i, (text, width)) in columns.iter().enumerate() {
+            let text = HSTRING::from(*text);
+            let column = LVCOLUMNW { mask: LVCF_TEXT | LVCF_WIDTH, cx: *width, pszText: PWSTR(text.as_ptr() as _), ..Default::default() };
+            win::send(h, LVM_INSERTCOLUMNW, i, &column as *const _ as isize);
+        }
+    }
+    /// Fills a table: how many lines there are and what each column of them says.
+    pub fn rows(&self, id: u16, count: usize, text: Rc<Cells>) {
+        let h = self.item(id);
+        CELLS.with_borrow_mut(|all| all.insert(h.0 as usize, (count, text)));
+        win::send(h, LVM_SETITEMCOUNT, count, 0);
+        // SAFETY: plain window call.
+        unsafe { let _ = InvalidateRect(Some(h), None, true); }
+    }
+    pub fn row(&self, id: u16) -> Option<usize> { usize::try_from(win::send(self.item(id), LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize)).ok() }
+    /// Selects a line and brings it to the middle, or selects none.
+    pub fn select_row(&self, id: u16, row: Option<usize>) {
+        let h = self.item(id);
+        let both = LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0);
+        let state = |on: bool| LVITEMW { stateMask: both, state: if on { both } else { Default::default() }, ..Default::default() };
+        let Some(row) = row else { win::send(h, LVM_SETITEMSTATE, usize::MAX, &state(false) as *const _ as isize); return };
+        win::send(h, LVM_SETITEMSTATE, row, &state(true) as *const _ as isize);
+        let page = win::send(h, LVM_GETCOUNTPERPAGE, 0, 0);
+        let top = win::send(h, LVM_GETTOPINDEX, 0, 0);
+        if (top..top + page).contains(&(row as isize)) { return; }
+        win::send(h, LVM_ENSUREVISIBLE, row.saturating_sub(page as usize / 2), 0);
+        win::send(h, LVM_ENSUREVISIBLE, row + page as usize / 2, 0);
+        win::send(h, LVM_ENSUREVISIBLE, row, 0);
+    }
     /// A field for several lines.
     pub fn lines(&self, id: u16, area: Area, read_only: bool, tip: &str) -> HWND {
         self.add(id, win::EDIT, area, 0x0031_10C4 | if read_only { 0x800 } else { 0 }, 0x200, Font::Normal, "", tip)
@@ -319,6 +352,11 @@ impl Panel {
         let text = HSTRING::from(text);
         win::send(self.tips, TTM_ADDTOOLW, 0, &self.tool(control, &text) as *const _ as isize);
     }
+    pub fn show_part(&self, id: u16, on: bool) {
+        // SAFETY: plain window call.
+        unsafe { let _ = ShowWindow(self.item(id), if on { SW_SHOW } else { SW_HIDE }); }
+    }
+    pub fn check_on(&self, id: u16, on: bool) { win::send(self.item(id), BM_SETCHECK, on as usize, 0); }
     /// Changes the hint of a control that has one.
     pub fn retip(&self, id: u16, text: &str) {
         let text = HSTRING::from(text);
@@ -365,7 +403,9 @@ impl Drop for Panel {
         // SAFETY: created in `new`.
         unsafe { let _ = DestroyWindow(self.hwnd); }
         // SAFETY: only asks whether the window is still there.
-        WAITING.with_borrow_mut(|all| all.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool()));
+        let there = |h: &usize| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool();
+        WAITING.with_borrow_mut(|all| all.retain(|h, _| there(h)));
+        CELLS.with_borrow_mut(|all| all.retain(|h, _| there(h)));
     }
 }
 
@@ -374,6 +414,36 @@ type Lines = (Rc<[String]>, usize);
 thread_local! {
     /// Lists that are not filled yet.
     static WAITING: RefCell<HashMap<usize, Lines>> = RefCell::default();
+    /// What the tables show.
+    static CELLS: RefCell<HashMap<usize, (usize, Rc<Cells>)>> = RefCell::default();
+}
+/// The text for a line and a column.
+pub type Cells = dyn Fn(usize, usize) -> String;
+
+/// A table asks for a text, or for the line that starts with what was typed.
+unsafe fn answer_table(header: &NMHDR, l: isize) -> Option<isize> {
+    let (count, text) = CELLS.with_borrow(|all| all.get(&(header.hwndFrom.0 as usize)).cloned())?;
+    match header.code {
+        LVN_GETDISPINFOW => {
+            let item = &mut (*(l as *mut NMLVDISPINFOW)).item;
+            if item.mask.0 & LVIF_TEXT.0 != 0 && !item.pszText.is_null() && item.cchTextMax > 0 {
+                let line = text(item.iItem.max(0) as usize, item.iSubItem.max(0) as usize);
+                let room = std::slice::from_raw_parts_mut(item.pszText.0, item.cchTextMax as usize);
+                let mut n = 0;
+                for u in line.encode_utf16().take(room.len() - 1) { room[n] = u; n += 1; }
+                room[n] = 0;
+            }
+            Some(0)
+        }
+        LVN_ODFINDITEMW => {
+            let f = &*(l as *const NMLVFINDITEMW);
+            if f.lvfi.flags.0 & (LVFI_STRING.0 | LVFI_PARTIAL.0) == 0 || f.lvfi.psz.is_null() || count == 0 { return Some(-1); }
+            let typed = String::from_utf16_lossy(f.lvfi.psz.as_wide()).to_lowercase();
+            let from = f.iStart.max(0) as usize;
+            Some((0..count).map(|i| (from + i) % count).find(|i| text(*i, 0).to_lowercase().starts_with(&typed)).map_or(-1, |i| i as isize))
+        }
+        _ => None,
+    }
 }
 
 /// Replaces the lines of a drop-down list. It would measure and paint itself after every line.
@@ -430,7 +500,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         knob::CHANGED => tell(w.0 as u16, KNOB, l.0),
         WM_NOTIFY => {
             let header = &*(l.0 as *const NMHDR);
-            tell(header.idFrom as u16, NOTIFY, header.code as i32 as isize);
+            if let Some(r) = answer_table(header, l.0) { return LRESULT(r); }
+            // Drawing and moving the mouse is no news.
+            if !matches!(header.code, NM_CUSTOMDRAW | LVN_ODCACHEHINT | LVN_HOTTRACK) { tell(header.idFrom as u16, NOTIFY, header.code as i32 as isize); }
             return DefWindowProcW(h, msg, w, l);
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL => {

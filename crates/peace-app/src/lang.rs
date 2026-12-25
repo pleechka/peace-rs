@@ -112,6 +112,11 @@ impl Texts {
         self.get(id).replace("$1", value)
     }
 
+    /// Fills in `$1`, `$2` and so on.
+    pub fn with_all(&self, id: u16, values: &[&str]) -> String {
+        values.iter().enumerate().fold(self.get(id).to_string(), |s, (i, v)| s.replace(&format!("${}", i + 1), v))
+    }
+
     /// Texts that Peace does not have.
     pub fn own(&self, english: &'static str, russian: &'static str) -> &'static str {
         if self.russian { russian } else { english }

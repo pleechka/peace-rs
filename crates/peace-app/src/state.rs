@@ -1,7 +1,7 @@
 //! What the window shows and what its buttons do, without any window code.
 use crate::{store::{self, Store, LAST}, writer::Writer};
 use std::collections::HashMap;
-use peace_core::{apo, edit, import, ini::{self, Ini}, model::{Config, Filter, Speaker}, preset::{self, Limits}};
+use peace_core::{apo, edit, import::Part, ini::{self, Ini}, model::{Band, Config, Filter, Speaker, MAX_BANDS}, preset::{self, Limits}};
 
 pub struct State {
     pub store: Store,
@@ -245,24 +245,52 @@ impl State {
         Ok(())
     }
 
-    /// Takes over the filters of a text file for the current speaker.
-    pub fn import(&mut self, text: &str) -> bool {
-        let Some(found) = import::filters(text) else { return false };
+    /// The sliders of a speaker as somebody else made them. `rest` is what the others become.
+    fn take_part(&self, s: &mut Speaker, part: &Part, rest: f64) {
         let limits = self.limits;
-        self.shown = self.shown.max(found.bands.len());
-        let shown = self.shown;
-        for s in &mut self.config.speakers {
-            for b in &mut s.bands[..shown] { if b.freq == 0.0 { (b.freq, b.q) = (1000.0, limits.default_q); } }
+        (s.preamp, s.graphic_eq) = (part.preamp.clamp(-limits.preamp, limits.preamp), part.graphic);
+        for (i, b) in s.bands.iter_mut().enumerate() {
+            *b = part.bands.get(i).copied().unwrap_or(Band { freq: if i < self.shown { rest } else { 0.0 }, gain: 0.0, q: limits.default_q, filter: Filter::Peak, disabled: false });
+            (b.freq, b.gain, b.q) = (b.freq.min(limits.max_freq), b.gain.clamp(-limits.gain, limits.gain), edit::quality(b.filter, b.q));
         }
-        let s = self.current();
-        s.preamp = found.preamp.clamp(-limits.preamp, limits.preamp);
-        for (i, b) in s.bands[..shown].iter_mut().enumerate() {
-            *b = found.bands.get(i).copied().unwrap_or(peace_core::model::Band { freq: 1000.0, gain: 0.0, q: limits.default_q, filter: Filter::Peak, disabled: false });
-            b.freq = b.freq.min(limits.max_freq);
-            b.gain = b.gain.clamp(-limits.gain, limits.gain);
-        }
+    }
+
+    /// Room for more sliders; all speakers get them.
+    fn show_at_least(&mut self, count: usize) {
+        self.shown = self.shown.max(count.min(MAX_BANDS));
+        let (shown, q) = (self.shown, self.limits.default_q);
+        for b in self.config.speakers.iter_mut().flat_map(|s| &mut s.bands[..shown]) { if b.freq == 0.0 { (b.freq, b.q) = (1000.0, q); } }
+    }
+
+    /// Puts an equalization in place of the one of a speaker. `rest` is the frequency of the other sliders.
+    pub fn equalize(&mut self, speaker: usize, part: &Part, rest: f64) {
+        self.show_at_least(part.bands.len());
+        let mut s = self.config.speakers[speaker].clone();
+        self.take_part(&mut s, part, rest);
+        self.config.speakers[speaker] = s;
+        self.speaker = speaker;
         self.edited();
-        true
+    }
+
+    /// The same for a new speaker before all others, which plays on all channels like the first one.
+    pub fn equalize_new(&mut self, name: &str, part: &Part) {
+        let first = Speaker { name: name.into(), targets: "all".into(), delay: 0.0, delay_in_samples: false, off: false, ..self.config.speakers[0].clone() };
+        self.config.speakers.insert(0, first);
+        self.equalize(0, part, 0.0);
+    }
+
+    /// Starts over with these speakers and their names; everything else is as if nothing had been set.
+    pub fn start_over(&mut self, name: &str, speakers: &[(String, Part)]) {
+        let empty = self.defaults();
+        let all = speakers.iter().map(|(name, part)| {
+            let mut s = Speaker { name: name.clone(), targets: part.targets.clone(), ..empty.speakers[0].clone() };
+            self.take_part(&mut s, part, 0.0);
+            s
+        }).collect();
+        self.config = Config { speakers: all, ..empty };
+        self.shown = self.config.bands_shown();
+        (self.selected, self.speaker) = (name.into(), 0);
+        self.edited();
     }
 
     pub fn set_preamp(&mut self, db: f64, snap: bool) {

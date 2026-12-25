@@ -72,13 +72,14 @@ All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was mea
 | Pre amplifying, delay, choice of device | ✅ | ✅ |
 | Level meter, Windows volume, clipping prevention, taskbar meter | ✅ | ✅ |
 | Save, rename, delete, tray icon | ✅ | ✅ |
-| Import of Equalizer APO, AutoEq and REW text files | ✅ | ✅ |
+| Import of Equalizer APO, AutoEq, REW and Audacity files, plugins and configurations | ✅ | ✅ |
+| AutoEQ browser with about 9000 headphones | ✅ | ✅ |
 | 15 languages | ✅ | ✅ |
 | Graph window | ✅ | view only |
 | Effects, surround, upmix, mid/side | ✅ | stored ones play, no editor yet |
 | Extra Equalizer APO commands | ✅ | stored ones play, no editor yet |
 | Hotkeys, start with Windows, automation | ✅ | ❌ |
-| AutoEQ browser, MIDI, test tones, settings window, skins, export | ✅ | ❌ |
+| MIDI, test tones, settings window, skins, export | ✅ | ❌ |
 
 ### Things that behave differently
 
@@ -135,7 +136,7 @@ The program ends up in `target\release\peace-rs.exe`.
 - [ ] Hotkeys and start with Windows
 - [ ] Effects, surround, upmix and mid/side windows
 - [ ] Commands window
-- [ ] AutoEQ browser and export
+- [x] AutoEQ browser and export
 - [ ] Settings window and skins
 - [ ] Automation, test tones, MIDI
 
@@ -178,5 +179,7 @@ Found something that looks or sounds different from Peace? [Open an issue](https
 ## Credits and license
 
 Peace is the work of **Peter Verbeek** (P.E. Verbeek), including the design of the window, the pictures and the presets used here. The translations come with Peace too; most of the Russian texts are by I. Tikhonov. Equalizer APO is by Jonas Thedering. Neither of them has anything to do with this port, so please don't send them bug reports about it. If Peace has been useful to you, [consider supporting it](https://sourceforge.net/projects/peace-equalizer-apo-extension/).
+
+The equalizations for headphones come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen (MIT), its [fork](https://github.com/iwalton3/AutoEq) by Ian Walton, and [OPRA](https://github.com/opra-project/OPRA) by Roon Labs and its contributors ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). They are included in the short form Peter Verbeek made of them for Peace.
 
 Licensed under the [GPLv2](LICENSE), like the original.

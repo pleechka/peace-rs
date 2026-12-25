@@ -31,10 +31,12 @@ use windows::{
     },
 };
 
+pub mod autoeq;
 pub mod commands;
 pub mod effects;
 pub mod extras;
 pub mod graph;
+pub mod import;
 pub mod keys;
 pub mod look;
 pub mod notes;
@@ -121,6 +123,9 @@ pub struct App {
     trace: bool,
     pub updates: notes::Updates,
     pub translation: translate::Translation,
+    pub headphones: autoeq::Headphones,
+    /// The file in the import window.
+    pub importing: Option<import::File>,
     tips: HWND,
     tip: Vec<u16>,
     /// The edit field with the cursor and its text before typing.
@@ -325,7 +330,7 @@ impl App {
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(),
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -1215,7 +1220,7 @@ impl App {
             id::DETACH | id::ATTACH => self.detach_volume(control == id::DETACH),
             id::RENAME => self.rename_dialog(),
             id::DELETE => self.delete(),
-            id::IMPORT => self.import(),
+            id::IMPORT => self.open_import(),
             id::CONFIGURATOR => self.configurator(),
             id::ANTICLIP | id::ANTICLIP_LABEL => {
                 self.anticlip = !self.anticlip;
@@ -1234,21 +1239,19 @@ impl App {
             id::DONE => self.close(),
             id::EXPERT => self.set_easy(false),
             id::HELP => self.open(HOME),
+            id::AUTOEQ => self.open_autoeq(),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
-            } else if matches!(control, id::TEST | id::AUTOEQ | id::AUTOMATION | id::MIDI) {
+            } else if matches!(control, id::TEST | id::AUTOMATION | id::MIDI) {
                 self.not_ported(control);
             },
         }
     }
 
     fn not_ported(&mut self, control: u16) {
-        let more = match control {
-            id::AUTOEQ => self.texts.own("Download the ParametricEQ.txt of your headphones from the AutoEq project and open it with Import.", "Скачайте ParametricEQ.txt своих наушников из проекта AutoEq и откройте его кнопкой «Импорт»."),
-            _ => "",
-        };
+        let _ = control;
         let text = self.texts.own("This part of Peace has not been ported yet.", "Эта часть Peace ещё не перенесена.");
-        self.tell(&format!("{text}\n\n{more}"));
+        self.tell(text);
     }
 
     fn chosen_speakers(&self) -> Vec<usize> {
@@ -1514,32 +1517,6 @@ impl App {
             self.state.save_current();
         }
         self.after_file(&name, result);
-    }
-
-    fn import(&mut self) {
-        let path = if let Some(a) = &mut self.answers { (!a.is_empty()).then(|| PathBuf::from(a.remove(0))) } else { self.choose_file() };
-        let Some(path) = path else { return };
-        let text = std::fs::read(&path).map(|b| peace_core::ini::decode(&b)).unwrap_or_default();
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("peace")) {
-            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            if !self.state.allowed() { return self.fill_message(); }
-            if !State::can_save(&name) || self.state.exists(&name) && !self.ask(&self.texts.with(224, &name)) { return; }
-            let target = self.state.store.path(&name);
-            if path != target {
-                if let Err(e) = std::fs::copy(&path, &target) { return self.after_file(&name, Err(e)); }
-            }
-            self.state.list_presets();
-            return self.activate(&name);
-        }
-        if !self.state.import(&text) {
-            return self.tell(self.texts.own("No filters were found in this file.", "В этом файле не нашлось фильтров."));
-        }
-        self.rebuild_and_graph();
-        self.save_later();
-    }
-
-    fn choose_file(&mut self) -> Option<PathBuf> {
-        self.choose_a_file("", "Equalizer APO, AutoEq, REW, Peace (*.txt, *.peace)\0*.txt;*.peace\0*.*\0*.*\0")
     }
 
     /// `filter` holds names and patterns, each with a zero behind it.

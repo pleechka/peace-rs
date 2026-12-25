@@ -121,6 +121,13 @@ impl Window {
         self.app(|a| a.panels.iter().find(|p| p.kind == kind).unwrap().choose(id, i));
     }
 
+    /// Tells the window that another line of a list was chosen.
+    fn choose_in(&self, kind: Kind, id: u16) {
+        let h = self.part(kind, id);
+        win::send(win::parent(h), WM_COMMAND, id as usize | (CBN_SELCHANGE as usize) << 16, h.0 as isize);
+        self.pump();
+    }
+
     /// Turns a knob by hand.
     fn turn(&self, kind: Kind, id: u16, up: i32) {
         let h = self.part(kind, id);
@@ -415,24 +422,202 @@ fn speakers() {
     assert_eq!(w.app(|a| a.state.config.speakers.len()), 1);
 }
 
+impl Window {
+    /// Opens the import window, chooses what to import and a file with this content.
+    fn choose_import(&self, what: u16, file: &str, text: &str) {
+        use crate::window::import::import_id::*;
+        let file = self.dir.join(file);
+        if !text.is_empty() { fs::write(&file, text).unwrap(); }
+        self.click(id::IMPORT);
+        self.press(Kind::Import, WHAT + what);
+        self.answer(&[file.to_str().unwrap()]);
+        self.press(Kind::Import, SELECT);
+    }
+    fn import_says(&self) -> (String, String, bool) {
+        use crate::window::import::import_id::*;
+        (win::text(self.part(Kind::Import, TYPE)), win::text(self.part(Kind::Import, NOTE)), win::style(self.part(Kind::Import, IMPORT)) & WS_DISABLED.0 == 0)
+    }
+}
+
 #[test]
 fn importing() {
+    use crate::window::import::import_id::*;
     let w = Window::open("import");
-    let file = w.dir.join("ParametricEQ.txt");
-    fs::write(&file, "Preamp: -6.1 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2000 Hz Gain -2.4 dB Q 1.41\n").unwrap();
-    w.answer(&[file.to_str().unwrap()]);
-    w.click(id::IMPORT);
-    w.check("importing");
+    let filters = "Preamp: -6.1 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2000 Hz Gain -2.4 dB Q 1.41\n";
+    // Into the selected speaker: everything else stays.
+    let speakers = w.app(|a| { a.state.speaker = 1; a.state.config.speakers.clone() });
+    w.choose_import(0, "ParametricEQ.txt", filters);
+    assert_eq!(w.import_says(), ("Equalizer APO commands".into(), "-".into(), true));
+    w.press(Kind::Import, WAYS + 1);
+    w.press(Kind::Import, IMPORT);
+    w.check("importing to a speaker");
     w.app(|a| {
         let s = a.state.speaker();
-        assert_eq!((s.preamp, s.bands[0].freq, s.bands[0].gain, s.bands[1].q), (-6.1, 105.0, 5.5, 1.41));
-        assert!(s.bands[2..a.state.shown].iter().all(|b| b.gain == 0.0));
+        assert_eq!((a.state.speaker, s.preamp, s.bands[0].freq, s.bands[0].gain, s.bands[1].q), (1, -6.1, 105.0, 5.5, 1.41));
+        assert!(s.bands[2..a.state.shown].iter().all(|b| b.gain == 0.0 && b.freq == 1000.0));
+        assert!(a.state.config.speakers[0] == speakers[0] && a.state.config.speakers.len() == speakers.len() && a.state.selected == "Rock" && a.importing.is_none());
     });
-    fs::write(&file, "nothing to see here").unwrap();
+    // A new configuration.
+    w.choose_import(0, "ParametricEQ.txt", "");
+    w.press(Kind::Import, IMPORT);
+    w.check("importing filters");
+    w.app(|a| assert_eq!((a.state.config.speakers.len(), a.state.speaker().name.as_str(), a.state.title().as_str(), a.state.shown, a.state.speaker().bands[1].gain), (1, "All", "ParametricEQ*", MIN_BANDS, -2.4)));
+    // Several speakers can only become a new one.
+    w.choose_import(0, "many.txt", "Channel: L\nFilter 1: ON PK Fc 100 Hz Gain 1 dB Q 1\nChannel: RL RR\nGraphicEQ: 20 1; 30 2; 40 3; 50 4; 60 5; 70 6; 80 7; 90 8\n");
+    assert_eq!(w.import_says(), ("Equalizer APO commands".into(), "2 'Channel:' commands found. The current configuration will need to be replaced.".into(), true));
+    assert!(win::style(w.part(Kind::Import, WAYS + 1)) & WS_DISABLED.0 != 0);
+    w.press(Kind::Import, IMPORT);
+    w.check("importing channels");
+    w.app(|a| assert_eq!(a.state.config.speakers.iter().map(|s| (s.name.as_str(), s.targets.as_str(), s.graphic_eq)).collect::<Vec<_>>(), [("All", "all", false), ("Left", "L", false), ("Left rear Right rear", "RL RR", true)]));
+    assert_eq!(w.app(|a| a.state.shown), 8);
+    // Nothing useful, and a file for two devices.
     let before = w.app(|a| a.state.config.clone());
-    w.answer(&[file.to_str().unwrap()]);
+    for (text, says) in [("nothing to see here", "No equalization commands were found. There's nothing that can be imported."), ("Device: a\nFilter 1: ON PK Fc 9 Hz\nDevice: b\n", "2 'Device:' commands found. The equalizations of only 1 device can be imported.")] {
+        w.choose_import(0, "bad.txt", text);
+        let (kind, _, usable) = w.import_says();
+        assert_eq!((kind.as_str(), usable), (says, false));
+    }
+    // Plugins go to the commands.
+    w.choose_import(1, "bad.txt", "");
+    assert_eq!(w.import_says().0, "There aren't any VST plugins in the selected file.");
+    w.choose_import(1, "plugins.txt", "x\nVSTPlugin: Library \"C:\\Some Dir\\a.dll\"\nVSTPlugin: Library b.dll\n");
+    assert!(w.import_says().2);
+    w.press(Kind::Import, WAYS + 3);
+    w.press(Kind::Import, IMPORT);
+    assert_eq!(w.app(|a| a.state.commands()), ["".to_string(), "".into(), "VSTPlugin: Library \"C:\\Some Dir\\a.dll\"\r\nVSTPlugin: Library b.dll".into()]);
+    assert!(w.app(|a| a.state.config.speakers == before.speakers));
+    w.check("importing plugins");
+    // Configurations: from their own folder there is nothing to do.
+    w.choose_import(2, "Dance.peace", "");
+    assert_eq!(w.import_says(), ("Peace-rs configuration".into(), "Can't import the configuration file as you've selected it in the Peace-rs configurations folder.".into(), false));
+    let other = w.dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let text = fs::read_to_string(w.dir.join("Dance.peace")).unwrap();
+    for (way, name) in [(4, "Rock 01"), (4, "Rock 02"), (5, "Rock")] {
+        w.choose_import(2, "other/Rock.peace", &text);
+        w.press(Kind::Import, WAYS + way);
+        w.press(Kind::Import, IMPORT);
+        assert_eq!(w.app(|a| (a.state.selected.clone(), a.state.presets.iter().any(|p| p == name))), (name.to_string(), true));
+        assert_eq!(fs::read_to_string(w.dir.join(format!("{name}.peace"))).unwrap(), text);
+        w.check(name);
+    }
     w.click(id::IMPORT);
-    assert!(w.app(|a| a.state.config == before));
+    w.press(Kind::Import, CANCEL);
+    assert!(w.app(|a| a.panels.is_empty()));
+}
+
+#[test]
+fn equalizations_of_headphones() {
+    use crate::window::{autoeq::autoeq_id::*, commands::command_id};
+    let w = Window::open("autoeq");
+    let use_as = |usage: usize| { w.pick(Kind::AutoEq, USAGE, usage); w.choose_in(Kind::AutoEq, USAGE); w.press(Kind::AutoEq, USE); };
+    let rows = |a: &App| win::send(a.panels.iter().find(|p| p.kind == Kind::AutoEq).unwrap().item(LIST), LVM_GETITEMCOUNT, 0, 0);
+    w.click(id::AUTOEQ);
+    assert_eq!(w.app(|a| rows(a)), 8853);
+    assert!(win::text(w.part(Kind::AutoEq, INFO)).starts_with("8853 headphones equalizations in the list - Peace-rs AutoEQ equalization files version 5.1"));
+    // Without headphones there is nothing to use.
+    assert!(win::style(w.part(Kind::AutoEq, USE)) & WS_DISABLED.0 != 0);
+    let type_in = |id: u16, text: &str| { win::set_text(w.part(Kind::AutoEq, id), text); w.pump(); };
+    let name = || w.app(|a| { let p = a.panels.iter().find(|p| p.kind == Kind::AutoEq).unwrap(); p.row(LIST).map(|r| a.headphones.base.as_ref().unwrap().name(r).to_string()) });
+    type_in(SEARCH, "sennheiser hd 6");
+    assert!(name().unwrap().starts_with("Sennheiser HD 6"), "{:?}", name());
+    type_in(INSIDE, "K701");
+    let first = name().unwrap();
+    assert!(first.contains("K701"));
+    let row = w.app(|a| a.panels[0].row(LIST));
+    w.press(Kind::AutoEq, NEXT);
+    assert!(name().unwrap().contains("K701") && w.app(|a| a.panels[0].row(LIST)) != row);
+    w.press(Kind::AutoEq, PREVIOUS);
+    assert_eq!(w.app(|a| a.panels[0].row(LIST)), row);
+    // The table asks this program for its texts.
+    let mut text = [0u16; 100];
+    let mut item = LVITEMW { iSubItem: 0, pszText: windows::core::PWSTR(text.as_mut_ptr()), cchTextMax: 100, ..Default::default() };
+    let n = win::send(w.part(Kind::AutoEq, LIST), LVM_GETITEMTEXTW, row.unwrap(), &mut item as *mut _ as isize);
+    assert_eq!(String::from_utf16_lossy(&text[..n as usize]), first);
+    let commands = win::text(w.part(Kind::AutoEq, RESULT));
+    assert!(commands.starts_with("Preamp: -") && commands.contains("Filter 1: ON "), "{commands}");
+    w.press(Kind::AutoEq, COPY);
+
+    // A new configuration.
+    use_as(0);
+    w.check("headphones");
+    w.app(|a| {
+        assert_eq!((a.state.title(), a.state.config.speakers.len()), (format!("{first}*"), 3));
+        let s = a.state.speaker();
+        assert!(s.preamp < 0.0 && s.bands[0].freq > 0.0 && a.state.config.speakers[1].bands.iter().all(|b| b.gain == 0.0));
+        assert!(s.bands[..a.state.shown].windows(2).all(|b| b[1].freq == 0.0 || b[0].freq <= b[1].freq));
+    });
+    // The window remembers what was chosen. A new first speaker, then in place of it.
+    w.click(id::AUTOEQ);
+    assert_eq!(name().as_ref(), Some(&first));
+    use_as(2);
+    w.check("one more speaker");
+    w.app(|a| assert!(a.state.config.speakers.len() == 4 && a.state.config.speakers[0].bands == a.state.config.speakers[1].bands));
+    w.click(id::AUTOEQ);
+    w.pick(Kind::AutoEq, TYPE, 1);
+    w.choose_in(Kind::AutoEq, TYPE);
+    use_as(1);
+    w.check("in place of the first speaker");
+    w.app(|a| assert_eq!((a.state.config.speakers.len(), a.state.speaker().bands[..10].iter().map(|b| b.freq).collect::<Vec<_>>()), (4, vec![31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0])));
+    // A graphic equalizer needs more sliders than there are.
+    w.click(id::AUTOEQ);
+    w.pick(Kind::AutoEq, TYPE, 2);
+    w.choose_in(Kind::AutoEq, TYPE);
+    assert!(win::text(w.part(Kind::AutoEq, RESULT)).contains("GraphicEQ: 20 "));
+    let before = w.app(|a| a.state.config.clone());
+    use_as(1);
+    assert!(w.app(|a| a.state.config == before && a.panels.len() == 1));
+    use_as(0);
+    w.check("graphic equalizer");
+    w.app(|a| assert_eq!((a.state.shown, a.state.speaker().graphic_eq, a.state.config.speakers.len()), (MAX_BANDS, true, 3)));
+    // All points: five speakers.
+    w.click(id::AUTOEQ);
+    w.press(Kind::AutoEq, REDUCE);
+    use_as(0);
+    w.check("all points");
+    w.app(|a| {
+        assert_eq!(a.state.config.speakers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["All 1 - 26", "All 27 - 52", "All 53 - 78", "All 79 - 104", "All 105 - 127"]);
+        assert!(a.state.shown == 26 && a.state.config.speakers.iter().all(|s| s.targets == "all" && s.graphic_eq));
+    });
+    // As commands, twice; the window with the commands opens.
+    for (usage, count) in [(3, 1), (4, 2)] {
+        w.click(id::AUTOEQ);
+        use_as(usage);
+        let text = win::text(w.part(Kind::Commands, command_id::FIELD + 1));
+        assert_eq!((text.matches("Channel: all\r\n").count(), text.matches("GraphicEQ: ").count()), (count, count));
+        w.check("commands for headphones");
+    }
+    // OPRA only has filters.
+    w.click(id::AUTOEQ);
+    w.pick(Kind::AutoEq, SOURCE, 3);
+    w.choose_in(Kind::AutoEq, SOURCE);
+    assert!(w.app(|a| rows(a)) > 9000 && name().is_none());
+    type_in(SEARCH, "akg");
+    assert!(win::text(w.part(Kind::AutoEq, RESULT)).contains("Filter 1: ON "));
+    w.press(Kind::AutoEq, CLOSE);
+    assert!(w.app(|a| a.headphones.base.is_none()));
+}
+
+#[test]
+fn the_import_windows_have_room_in_every_language() {
+    use crate::window::{autoeq::autoeq_id::LIST, import::import_id::WHAT};
+    let w = Window::open("import room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); });
+        w.click(id::IMPORT);
+        for i in 0..3 {
+            w.press(Kind::Import, WHAT + i);
+            tight.extend(tight_texts(win::parent(w.part(Kind::Import, WHAT)), &fonts).into_iter().map(|t| format!("{language} import {i}: {t}")));
+        }
+        w.app(|a| a.close_panel(Kind::Import));
+        // Reading the equalizations takes its time, and they are the same in every language.
+        w.app(|a| { a.build_autoeq(); });
+        tight.extend(tight_texts(win::parent(w.part(Kind::AutoEq, LIST)), &fonts).into_iter().map(|t| format!("{language} headphones: {t}")));
+        w.app(|a| a.close_panel(Kind::AutoEq));
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
 }
 
 /// Thousands of random clicks and values: the window always shows its state,

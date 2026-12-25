@@ -9,7 +9,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE}, Gdi::*},
-        UI::{Controls::*, Input::KeyboardAndMouse::{EnableWindow, GetFocus}, WindowsAndMessaging::*},
+        UI::{Controls::*, Input::KeyboardAndMouse::{EnableWindow, GetFocus}, Shell::{DefSubclassProc, SetWindowSubclass}, WindowsAndMessaging::*},
     },
 };
 
@@ -315,10 +315,27 @@ impl Look {
             if grey { win::enable(h, true); win::enable(h, false); }
             return;
         }
+        if class == "SysListView32" {
+            // SAFETY: plain calls without pointers.
+            let (back, text) = if self.colored() { (self.color(LIST).0, self.color(LIST_TEXT).0) } else { unsafe { (GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT)) } };
+            for (message, color) in [(LVM_SETBKCOLOR, back), (LVM_SETTEXTBKCOLOR, back), (LVM_SETTEXTCOLOR, text)] { win::send(h, message, 0, color as isize); }
+            let night = self.colored() && dark(self.skin.colors[LIST]);
+            let head = HWND(win::send(h, LVM_GETHEADER, 0, 0) as _);
+            // SAFETY: plain calls for an own control.
+            unsafe {
+                for h in [h, head] { allow_dark(h, night); }
+                if night { let _ = SetWindowSubclass(h, Some(headings), 1, 0); }
+                let _ = SetWindowTheme(h, if night { w!("DarkMode_Explorer") } else { PCWSTR::null() }, PCWSTR::null());
+                let _ = SetWindowTheme(head, if night { w!("DarkMode_ItemsView") } else { PCWSTR::null() }, PCWSTR::null());
+            }
+            return;
+        }
         let kind = win::style(h) & 0xF;
         let night = self.colored() && dark(self.skin.colors[BOX]);
         let theme: Option<(PCWSTR, PCWSTR)> = match class.as_str() {
             "ComboBox" if night => Some((w!("DarkMode_CFD"), PCWSTR::null())),
+            // Only this one has dark scroll bars.
+            "Edit" if night && win::style(h) & ES_MULTILINE as u32 != 0 => Some((w!("DarkMode_Explorer"), PCWSTR::null())),
             "Edit" if night => Some((w!("DarkMode_CFD"), PCWSTR::null())),
             "ComboBox" if self.colored() => Some((w!(" "), w!(" "))),
             "ListBox" if self.colored() && dark(self.skin.colors[LIST]) => Some((w!("DarkMode_Explorer"), PCWSTR::null())),
@@ -362,6 +379,19 @@ impl Drop for Look {
         // SAFETY: created in `brush`.
         for b in self.brushes.borrow().values() { unsafe { let _ = DeleteObject((*b).into()); } }
     }
+}
+
+/// Windows writes the headings of a table in black, even on dark ones. They ask the table about it.
+unsafe extern "system" fn headings(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if msg == WM_NOTIFY && (*(l.0 as *const NMHDR)).code == NM_CUSTOMDRAW {
+        let (d, look) = (&*(l.0 as *const NMCUSTOMDRAW), look());
+        if look.colored() && dark(look.skin.colors[LIST]) {
+            if d.dwDrawStage == CDDS_PREPAINT { return LRESULT(CDRF_NOTIFYITEMDRAW as isize); }
+            SetTextColor(d.hdc, look.color(LIST_TEXT));
+            return LRESULT(CDRF_DODEFAULT as isize);
+        }
+    }
+    DefSubclassProc(h, msg, w, l)
 }
 
 /// A new control or window. Windows' own look needs nothing.

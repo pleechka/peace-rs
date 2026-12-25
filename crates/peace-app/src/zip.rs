@@ -1,4 +1,5 @@
 //! Reads the zip files themes come in. Only what those need: stored and deflated files.
+use peace_core::sevenz::crc;
 
 pub struct Entry<'a> { pub name: String, method: u16, size: usize, crc: u32, data: &'a [u8] }
 
@@ -32,11 +33,6 @@ impl Entry<'_> {
         let out = match self.method { 0 => self.data.to_vec(), 8 => inflate(self.data, self.size)?, _ => return None };
         (out.len() == self.size && crc(&out) == self.crc).then_some(out)
     }
-}
-
-fn crc(data: &[u8]) -> u32 {
-    let table: [u32; 256] = std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 != 0 { 0xEDB8_8320 ^ c >> 1 } else { c >> 1 }));
-    !data.iter().fold(!0u32, |c, b| table[((c ^ *b as u32) & 0xFF) as usize] ^ c >> 8)
 }
 
 struct Bits<'a> { data: &'a [u8], at: usize, bits: u32, count: u32 }

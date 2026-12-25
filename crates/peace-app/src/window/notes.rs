@@ -34,13 +34,13 @@ const RELEASES: &str = "https://api.github.com/repos/pleechka/peace-rs/releases/
 const FILES: &str = "https://github.com/pleechka/peace-rs/releases/download/";
 
 /// Something the download thread has to say.
-pub enum News { Release(Release), Progress(usize, usize), Ready(PathBuf), Failed }
+pub enum News { Release(Release), Progress(usize, usize), Ready(PathBuf), Failed, /** About the equalizations of headphones: the number of a text and what it needs. */ Headphones(u16, String), NewHeadphones }
 
 pub struct Release { pub version: String, pub notes: String, pub setup: Option<(String, String)> }
 
 #[derive(Default)]
 pub struct Updates {
-    news: Arc<Mutex<Vec<News>>>,
+    pub(super) news: Arc<Mutex<Vec<News>>>,
     stop: Arc<AtomicBool>,
     release: Option<Release>,
     /// The day of the last check.
@@ -76,8 +76,8 @@ fn fitting((w, h): (i32, i32), (most_w, most_h): (i32, i32)) -> (i32, i32) {
 fn today() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400) }
 
 /// Tells the window something and repeats it while a dialog keeps the window from listening.
-fn report(hwnd: isize, news: &Mutex<Vec<News>>, what: News) {
-    let last = !matches!(what, News::Progress(..));
+pub(super) fn report(hwnd: isize, news: &Mutex<Vec<News>>, what: News) {
+    let last = !matches!(what, News::Progress(..) | News::Headphones(..));
     news.lock().unwrap_or_else(|e| e.into_inner()).push(what);
     for _ in 0..600 {
         win::post(HWND(hwnd as _), NEWS, 0, 0);
@@ -280,6 +280,8 @@ impl App {
         for n in news {
             match n {
                 News::Release(r) => self.show_release(r),
+                News::Headphones(text, value) => self.headphones_info(text, &value),
+                News::NewHeadphones => self.load_headphones(),
                 News::Progress(there, whole) => if let Some(p) = self.panel(Kind::NewVersion) {
                     if let Some(done) = (there * 100).checked_div(whole) { win::send(p.item(BAR), PBM_SETPOS, done, 0); }
                     p.set(STATUS, &self.texts.with(1062, &there.to_string()));

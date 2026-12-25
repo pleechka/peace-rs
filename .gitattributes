@@ -3,3 +3,4 @@
 /crates/peace-core/tests/fixtures/** -text
 # Peace reads and writes these with Windows line ends.
 *.peace -text
+*.7z -text
