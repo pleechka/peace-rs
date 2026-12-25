@@ -20,6 +20,8 @@ features = [
     "Win32_Graphics_GdiPlus",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
     "Win32_Networking_WinHttp",
     "Win32_Security_Cryptography",
     "Win32_System_Com",

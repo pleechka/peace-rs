@@ -36,6 +36,7 @@ pub mod commands;
 pub mod effects;
 pub mod extras;
 pub mod graph;
+pub mod hearing;
 pub mod import;
 pub mod keys;
 pub mod look;
@@ -126,6 +127,11 @@ pub struct App {
     pub headphones: autoeq::Headphones,
     /// The file in the import window.
     pub importing: Option<import::File>,
+    pub hearing: Option<Box<hearing::Hearing>>,
+    /// Whether the open message is the one about the hearing test, not the one about the equalization.
+    about_test: bool,
+    /// Nothing may be heard, as in measurements and tests.
+    quiet: bool,
     tips: HWND,
     tip: Vec<u16>,
     /// The edit field with the cursor and its text before typing.
@@ -330,7 +336,7 @@ impl App {
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None,
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, about_test: false, quiet: options.demo || options.fps == 0.0,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -883,6 +889,7 @@ impl App {
                     self.quit = true;
                 }
                 Some(panel::Kind::Graph) => self.close_graph(),
+                Some(panel::Kind::Hearing) => self.close_hearing(),
                 Some(kind) => self.close_panel(kind),
                 None => {}
             },
@@ -961,6 +968,7 @@ impl App {
     /// Keys in the other windows.
     pub fn panel_key(&mut self, window: HWND, key: VIRTUAL_KEY) -> bool {
         if self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Graph) { return self.graph_key(key); }
+        if self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Hearing) { return self.hearing_key(key); }
         let used = key == VK_DELETE && win::pressed(VK_CONTROL) && self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Translate);
         if used { self.delete_line(); }
         used
@@ -1240,9 +1248,10 @@ impl App {
             id::EXPERT => self.set_easy(false),
             id::HELP => self.open(HOME),
             id::AUTOEQ => self.open_autoeq(),
+            id::TEST => self.open_hearing(),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
-            } else if matches!(control, id::TEST | id::AUTOMATION | id::MIDI) {
+            } else if matches!(control, id::AUTOMATION | id::MIDI) {
                 self.not_ported(control);
             },
         }
@@ -1433,6 +1442,9 @@ impl App {
         self.message_box(text, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2)
     }
 
+    /// The same with yes and no.
+    fn ask_yes(&mut self, text: &str) -> bool { self.message_box(text, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) }
+
     fn tell(&mut self, text: &str) {
         self.message_box(text, MB_OK | MB_ICONINFORMATION);
     }
@@ -1530,6 +1542,25 @@ impl App {
         };
         // SAFETY: the buffers outlive the call.
         let chosen = unsafe { GetOpenFileNameW(&mut o) }.as_bool();
+        self.dialog_done();
+        let length = file.iter().position(|c| *c == 0).unwrap_or(0);
+        chosen.then(|| PathBuf::from(String::from_utf16_lossy(&file[..length])))
+    }
+
+    /// Asks where to save. An existing file is only overwritten when that was confirmed.
+    fn choose_new_file(&mut self, title: &str, filter: &str, before: &str) -> Option<PathBuf> {
+        if let Some(a) = &mut self.answers { return (!a.is_empty()).then(|| a.remove(0).into()); }
+        let (title, filter) = (HSTRING::from(title), HSTRING::from(filter));
+        // The ending of the first kind of files in the filter.
+        let ending = HSTRING::from(filter.to_string_lossy().split('\0').nth(1).map_or(String::new(), |f| f.trim_start_matches("*.").to_string()));
+        let mut file = [0u16; 1024];
+        for (to, from) in file[..1000].iter_mut().zip(before.encode_utf16()) { *to = from; }
+        let mut o = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32, hwndOwner: self.dialog_start(), lpstrFile: PWSTR(file.as_mut_ptr()), nMaxFile: file.len() as u32, lpstrDefExt: PCWSTR(ending.as_ptr()),
+            lpstrFilter: PCWSTR(filter.as_ptr()), lpstrTitle: PCWSTR(title.as_ptr()), Flags: OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, ..Default::default()
+        };
+        // SAFETY: the buffers outlive the call.
+        let chosen = unsafe { GetSaveFileNameW(&mut o) }.as_bool();
         self.dialog_done();
         let length = file.iter().position(|c| *c == 0).unwrap_or(0);
         chosen.then(|| PathBuf::from(String::from_utf16_lossy(&file[..length])))

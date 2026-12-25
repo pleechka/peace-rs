@@ -10,7 +10,7 @@ macro_rules! images { ($($name:literal)*) => { &[$(($name, include_bytes!(concat
 static IMAGES: &[(&str, &[u8])] = images![
     "speakeron" "speakeroff" "preampshow" "preamphide" "arrowup" "arrowdown" "arrowleft" "arrowright" "plus" "minus" "largelist" "shortlist"
     "minimize" "maximize" "totray" "exit" "speakertoggle" "speakerchange" "speakeradd" "speakerremove" "speakercopy" "speakerpaste"
-    "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "changed"
+    "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "changed" "play" "stop" "resetcontour"
     "PK" "LPQ" "HPQ" "BP" "LS" "HS" "NO" "AP" "LSC" "HSC" "BWLP" "BWHP" "LRLP" "LRHP" "LSCQ" "HSCQ" "LSQ" "HSQ" "filteroff"
     "search" "searchup" "searchdown" "balance" "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
 ];
@@ -55,7 +55,7 @@ impl Drop for GdiPlus {
 pub struct Pictures(RefCell<HashMap<&'static str, HBITMAP>>);
 
 /// Pictures on buttons with a face; the others lie on the window itself.
-const ON_BUTTONS: [&str; 12] = ["search", "searchup", "searchdown", "plus", "minus", "GraphicEQon", "GraphicEQoff", "importfile", "AutoEQ", "graphshow", "headphones", "changed"];
+const ON_BUTTONS: [&str; 14] = ["search", "searchup", "searchdown", "plus", "minus", "GraphicEQon", "GraphicEQoff", "importfile", "AutoEQ", "graphshow", "headphones", "changed", "play", "stop"];
 
 impl Pictures {
     /// A theme can replace each picture. Black ones of our own get the colour of texts.

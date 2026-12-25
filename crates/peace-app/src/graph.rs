@@ -179,22 +179,31 @@ pub struct Scene {
     pub device: String,
     pub measurement: Option<Rc<Measurement>>,
     pub overlay: Option<Rc<Overlay>>,
+    /// Curves of the hearing test. They take the place of everything else.
+    pub results: Option<Results>,
+}
+
+pub struct Results {
+    /// The value in the middle; `limit` is the distance to the top.
+    pub middle: f64,
+    /// Colour, and pairs of frequency and value.
+    pub curves: Vec<(i32, Vec<(f64, f64)>)>,
 }
 
 /// Where the graph is in its control, and what its sides stand for.
 #[derive(Debug, Clone, Copy)]
-pub struct Frame { x: f64, y: f64, w: f64, h: f64, low: f64, high: f64, linear: bool, limit: f64 }
+pub struct Frame { x: f64, y: f64, w: f64, h: f64, low: f64, high: f64, linear: bool, limit: f64, middle: f64 }
 
 impl Frame {
     fn new(scene: &Scene, (w, h): (i32, i32)) -> Frame {
         let font = scene.settings.n[FONT];
-        let (x, y) = ((32.0 * font / 7.0).round(), (18.0 * font / 7.0).round());
+        let (x, y) = ((if scene.results.is_some() { 40.0 } else { 32.0 } * font / 7.0).round(), (18.0 * font / 7.0).round());
         Frame { w: (w as f64 - 2.0 * x).max(10.0), h: (h as f64 - 2.0 * y).max(10.0), ..Frame::bare(scene, (x, y), (10, 10)) }
     }
     /// Without room for labels.
     fn bare(scene: &Scene, (x, y): (f64, f64), (w, h): (i32, i32)) -> Frame {
         let (low, high) = scene.settings.span();
-        Frame { x, y, w: w as f64, h: h as f64, low, high, linear: scene.settings.linear(), limit: scene.limit.max(1.0) }
+        Frame { x, y, w: w as f64, h: h as f64, low, high, linear: scene.settings.linear(), limit: scene.limit.max(1.0), middle: scene.results.as_ref().map_or(0.0, |r| r.middle) }
     }
     pub fn x_of(&self, freq: f64) -> f64 {
         self.x + self.w * if self.linear { (freq - self.low) / (self.high - self.low) } else { (freq.max(1e-3) / self.low).ln() / (self.high / self.low).ln() }
@@ -203,7 +212,7 @@ impl Frame {
         let part = (x - self.x) / self.w;
         if self.linear { self.low + (self.high - self.low) * part } else { self.low * (self.high / self.low).powf(part) }
     }
-    pub fn y_of(&self, gain: f64) -> f64 { self.y + self.h / 2.0 * (1.0 - gain.clamp(-self.limit, self.limit) / self.limit) }
+    pub fn y_of(&self, gain: f64) -> f64 { self.y + self.h / 2.0 * (1.0 - (gain - self.middle).clamp(-self.limit, self.limit) / self.limit) }
     /// The change of the gain that belongs to a distance.
     pub fn gain_per(&self, pixels: f64) -> f64 { -2.0 * self.limit * pixels / self.h }
     pub fn size(&self) -> (f64, f64) { (self.w, self.h) }
@@ -328,18 +337,19 @@ impl Painter {
         // SAFETY: as in `fill`.
         self.brush(color, |b| unsafe { GdipFillEllipse(self.g, b, (x - size / 2.0) as f32, (y - size / 2.0) as f32, size as f32, size as f32); });
     }
-    fn lines(&self, color: u32, width: f64, points: &[PointF], round: bool) {
+    /// With a tension above 0 the points are joined by a smooth curve.
+    fn lines(&self, color: u32, width: f64, points: &[PointF], tension: f32) {
         if points.len() < 2 { return; }
         let mut pen = std::ptr::null_mut();
         // SAFETY: the pen only lives in this call; the number of points is right.
         unsafe {
             GdipCreatePen1(color, width as f32, UnitPixel, &mut pen);
-            if round { GdipDrawCurve2(self.g, pen, points.as_ptr(), points.len() as i32, 0.3); } else { GdipDrawLines(self.g, pen, points.as_ptr(), points.len() as i32); }
+            if tension > 0.0 { GdipDrawCurve2(self.g, pen, points.as_ptr(), points.len() as i32, tension); } else { GdipDrawLines(self.g, pen, points.as_ptr(), points.len() as i32); }
             GdipDeletePen(pen);
         }
     }
     fn line(&self, color: u32, width: f64, a: (f64, f64), b: (f64, f64)) {
-        self.lines(color, width, &[a, b].map(|p| PointF { X: p.0 as f32, Y: p.1 as f32 }), false);
+        self.lines(color, width, &[a, b].map(|p| PointF { X: p.0 as f32, Y: p.1 as f32 }), 0.0);
     }
     /// `x` is the left end of the text, or the right one.
     fn text(&self, color: u32, x: f64, y: f64, right: bool, large: bool, text: &str) {
@@ -364,6 +374,15 @@ impl Drop for Painter {
 
 /// The parts of two colours added, as in Peace.
 fn mixed(a: i32, b: i32) -> i32 { [16, 8, 0].iter().fold(0, |all, s| all | ((a >> s & 0xFF) + (b >> s & 0xFF)).min(255) << s) }
+
+/// The curves of the hearing test. A single point becomes a short line.
+fn results(s: &Scene, r: &Results, p: &Painter, f: &Frame) {
+    for (color, points) in &r.curves {
+        let mut points: Vec<PointF> = points.iter().map(|(freq, v)| PointF { X: f.x_of(*freq).clamp(f.x, f.x + f.w) as f32, Y: f.y_of(*v) as f32 }).collect();
+        if let [only] = points[..] { points = [-4.0, 4.0].map(|by| PointF { X: only.X + by, Y: only.Y }).into(); }
+        p.lines(0xFF00_0000 | *color as u32, s.settings.n[PEN], &points, 0.2);
+    }
+}
 
 /// Draws everything. `overlay` tells whether the picture below the curve is wanted.
 fn draw(s: &Scene, p: &Painter, f: &Frame, (w, h): (i32, i32), overlay: bool) {
@@ -403,17 +422,16 @@ fn draw(s: &Scene, p: &Painter, f: &Frame, (w, h): (i32, i32), overlay: bool) {
         p.text(labels, left - handle / 2.0, y, true, false, &text);
         p.text(labels, right + handle / 2.0, y, false, false, &text);
     };
-    for i in 1..=(f.limit / n[SCALE]).floor() as i32 {
-        for gain in [i as f64 * n[SCALE], -i as f64 * n[SCALE]] {
-            let y = f.y_of(gain).round();
-            if on[GRID] { p.line(grid, axis, (left, y), (right, y)); }
-            gain_label(gain);
-        }
+    for i in ((f.middle - f.limit) / n[SCALE]).ceil() as i32..=((f.middle + f.limit) / n[SCALE]).floor() as i32 {
+        let gain = i as f64 * n[SCALE];
+        let y = f.y_of(gain).round();
+        if on[GRID] && i != 0 { p.line(grid, axis, (left, y), (right, y)); }
+        gain_label(gain);
     }
-    gain_label(0.0);
     let line = solid(AXIS);
     p.line(line, axis, (left, top), (left, bottom));
     p.line(line, axis, (left, f.y_of(0.0).floor()), (right, f.y_of(0.0).floor()));
+    if let Some(r) = &s.results { return results(s, r, p, f); }
     if on[GAINS] || on[FREQUENCIES] {
         for d in s.handles.iter().filter(|d| (on[FREQUENCIES] || d.has_gain) && (d.chosen || !s.dragging)) {
             let color = if d.chosen { c[CHOSEN] } else if !on[FREQUENCIES] { c[GAIN_HANDLE] } else if on[GAINS] && d.has_gain { mixed(c[GAIN_HANDLE], c[FREQUENCY_HANDLE]) } else { c[FREQUENCY_HANDLE] };
@@ -423,10 +441,10 @@ fn draw(s: &Scene, p: &Painter, f: &Frame, (w, h): (i32, i32), overlay: bool) {
     }
     let (points, highest) = curve(s, f);
     let color = solid(CURVE);
-    p.lines(color, n[PEN], &points, s.graphic);
+    p.lines(color, n[PEN], &points, if s.graphic { 0.3 } else { 0.0 });
     p.text(color, right - 7.0, top + 2.0, true, true, &format!("{:.1} dB", if highest.abs() < 0.05 { 0.0 } else { highest }));
     if !s.dragging { p.text(color, left + 3.0, bottom - 14.0 * font, false, false, &s.device); }
-    if let Some(m) = &s.measurement { p.lines(solid(MEASURE), n[PEN_MEASURE], &measured(s, m, f), false); }
+    if let Some(m) = &s.measurement { p.lines(solid(MEASURE), n[PEN_MEASURE], &measured(s, m, f), 0.0); }
 }
 
 /// Saves the graph, or only its curve on nothing.
@@ -444,7 +462,7 @@ pub fn save(s: &Scene, size: (i32, i32), whole: bool, overlay: bool, file: &Path
         GdipCreateBitmapFromScan0(size.0, size.1, 0, ARGB, None, &mut image);
         GdipGetImageGraphicsContext(image as _, &mut g);
         let p = Painter::new(g, s.settings.n[FONT]);
-        if whole { draw(s, &p, &frame, size, overlay) } else { p.lines(0xFF00_0000 | s.settings.colors[MEASURE] as u32, s.settings.n[PEN_MEASURE], &curve(s, &frame).0, s.graphic) }
+        if whole { draw(s, &p, &frame, size, overlay) } else if let Some(r) = &s.results { results(s, r, &p, &frame) } else { p.lines(0xFF00_0000 | s.settings.colors[MEASURE] as u32, s.settings.n[PEN_MEASURE], &curve(s, &frame).0, if s.graphic { 0.3 } else { 0.0 }) }
         drop(p);
         let item = PropertyItem { id: PropertyTagImageDescription, length: text.len() as u32, r#type: PropertyTagTypeASCII as u16, value: text.as_ptr() as _ };
         GdipSetPropertyItem(image as _, &item);

@@ -7,7 +7,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass}, WindowsAndMessaging::*},
     },
 };
 
@@ -25,6 +25,8 @@ pub const KNOB: u16 = 0xFF01;
 pub const SCROLL: u16 = 0xFF02;
 pub const RESIZED: u16 = 0xFF03;
 pub const NOTIFY: u16 = 0xFF04;
+/// The mouse button is still held down on a picture.
+pub const HELD: u16 = 0xFF05;
 
 /// This button moves the window that holds it.
 pub const DRAG: u16 = 103;
@@ -39,10 +41,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult }
 
 impl Kind {
-    const ALL: [Kind; 30] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import];
+    const ALL: [Kind; 33] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -51,8 +53,8 @@ impl Kind {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
             Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
-            Kind::Translate => "Translation", Kind::Import => "Import", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq => "",
+            Kind::Translate => "Translation", Kind::Import => "Import", Kind::Hearing => "Test", Kind::UseResult => "Use", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction => "",
         }
     }
     /// All windows whose place is remembered.
@@ -60,7 +62,7 @@ impl Kind {
     /// Disappears when something else is clicked.
     fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider | Kind::GraphSelect) }
     /// Appears beside the mouse instead of in the middle.
-    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq) }
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
@@ -84,6 +86,8 @@ pub struct Panel {
     pub tips: HWND,
     fonts: Rc<Fonts>,
     icons: RefCell<Vec<Icon>>,
+    /// Controls with a picture that belongs to the main window.
+    pictures: RefCell<Vec<(u16, isize)>>,
     /// What fields show; each field knows the address of its own.
     shown: RefCell<HashMap<u16, Box<Shown>>>,
 }
@@ -112,7 +116,7 @@ impl Panel {
             Kind::Volume => WS_POPUP | WS_THICKFRAME,
             k => WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if k.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) },
         };
-        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if s.kind == Kind::Mode { (WS_EX_APPWINDOW, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
+        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if matches!(s.kind, Kind::Mode | Kind::Hearing) { (WS_EX_APPWINDOW, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
         let (_, _, fw, fh) = win::frame(style, ex);
         let (w, h) = (s.size.0 + fw, s.size.1 + fh);
         let around = win::window_rect(owner);
@@ -129,7 +133,7 @@ impl Panel {
             skin::dress_new_window(hwnd);
             let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(hwnd), None, Some(win::instance()), None).unwrap_or_default();
             win::send(tips, TTM_SETMAXTIPWIDTH, 0, 1000);
-            Panel { kind: s.kind, hwnd, tips, fonts, icons: Default::default(), shown: Default::default() }
+            Panel { kind: s.kind, hwnd, tips, fonts, icons: Default::default(), pictures: Default::default(), shown: Default::default() }
         }
     }
 
@@ -139,6 +143,15 @@ impl Panel {
         unsafe { let _ = SetPropW(self.hwnd, LEAST, Some(HANDLE((w as usize | (h as usize) << 16) as _))); }
     }
 
+    /// Another size of the inner part; the middle stays where it is.
+    pub fn size(&self, (width, height): (i32, i32)) {
+        self.widen(width);
+        let (r, by) = (win::window_rect(self.hwnd), height - win::client(self.hwnd).bottom);
+        let work = win::work_area(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        let h = r.bottom - r.top + by;
+        // SAFETY: plain window call.
+        unsafe { let _ = SetWindowPos(self.hwnd, None, r.left, (r.top - by / 2).min(work.bottom - h).max(work.top), r.right - r.left, h, SWP_NOZORDER | SWP_NOACTIVATE); }
+    }
     /// Another width of the inner part; the middle stays where it is.
     pub fn widen(&self, width: i32) {
         let (r, by) = (win::window_rect(self.hwnd), width - win::client(self.hwnd).right);
@@ -180,6 +193,19 @@ impl Panel {
     pub fn photo_button(&self, id: u16, area: Area, text: &str, picture: Picture, tip: &str) {
         self.picture_button(id, area, text, picture.handle(), tip);
         self.shown.borrow_mut().insert(id, Box::new(Shown::Picture(Rc::new(picture))));
+    }
+    /// A picture without a button around it that can be clicked. `repeats` tells the window again and again while the mouse holds it.
+    pub fn image(&self, id: u16, area: Area, picture: isize, tip: &str, repeats: bool) {
+        let h = self.add(id, win::STATIC, area, 0x10E, 0, Font::Normal, "", tip);
+        win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, picture);
+        self.pictures.borrow_mut().push((id, picture));
+        // SAFETY: the procedure removes itself together with the control.
+        if repeats { unsafe { let _ = SetWindowSubclass(h, Some(repeating), 1, 0); } }
+    }
+    /// A small area in a colour.
+    pub fn mark(&self, id: u16, area: Area, color: i32) {
+        self.field(id, area, false, "");
+        self.show_in(id, Shown::Color(color as u32));
     }
     pub fn link(&self, id: u16, x: i32, y: i32, text: &str, tip: &str) {
         self.add(id, win::STATIC, (x, y, self.fonts.width(text, Font::Link) + 12, 16), 0x100, 0, Font::Link, text, tip);
@@ -400,6 +426,12 @@ impl Panel {
 
 impl Drop for Panel {
     fn drop(&mut self) {
+        for (id, own) in self.pictures.take() {
+            // Windows shows a copy of pictures with transparent parts and leaves it to us to free it.
+            let copy = win::send(self.item(id), STM_SETIMAGE, IMAGE_BITMAP.0 as usize, 0);
+            // SAFETY: nobody else knows this bitmap.
+            if copy != 0 && copy != own { unsafe { let _ = DeleteObject(HGDIOBJ(copy as _)); } }
+        }
         // SAFETY: created in `new`.
         unsafe { let _ = DestroyWindow(self.hwnd); }
         // SAFETY: only asks whether the window is still there.
@@ -407,6 +439,27 @@ impl Drop for Panel {
         WAITING.with_borrow_mut(|all| all.retain(|h, _| there(h)));
         CELLS.with_borrow_mut(|all| all.retain(|h, _| there(h)));
     }
+}
+
+/// A picture that goes on telling its window while the mouse button is held on it.
+unsafe extern "system" fn repeating(h: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usize, _: usize) -> LRESULT {
+    const HOLD: usize = 1;
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            SetCapture(h);
+            SetTimer(Some(h), HOLD, 50, None);
+        }
+        WM_LBUTTONUP => { let _ = ReleaseCapture(); }
+        WM_CAPTURECHANGED => { let _ = KillTimer(Some(h), HOLD); }
+        WM_TIMER => {
+            let (r, at) = (win::window_rect(h), win::cursor());
+            if PtInRect(&r, at).as_bool() { win::post(GetParent(h).unwrap_or_default(), WM_COMMAND, GetDlgCtrlID(h) as u16 as usize | (HELD as usize) << 16, h.0 as isize); }
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => { let _ = RemoveWindowSubclass(h, Some(repeating), id); }
+        _ => {}
+    }
+    DefSubclassProc(h, msg, w, l)
 }
 
 /// The lines of a list and the chosen one.

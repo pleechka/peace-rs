@@ -26,6 +26,7 @@ mod state;
 mod store;
 #[cfg(test)]
 mod tests;
+mod tone;
 mod win;
 mod window;
 mod writer;

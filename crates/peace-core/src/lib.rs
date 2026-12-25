@@ -4,6 +4,7 @@ pub mod autoeq;
 pub mod dsp;
 pub mod edit;
 pub mod export;
+pub mod hearing;
 pub mod import;
 pub mod ini;
 pub mod model;

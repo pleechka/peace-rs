@@ -620,6 +620,163 @@ fn the_import_windows_have_room_in_every_language() {
     assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
 }
 
+/// The hearing test from the first message to the equalization it leads to.
+#[test]
+fn hearing_test() {
+    use crate::window::hearing::hearing_id::*;
+    let w = Window::open("hearing");
+    let dir = w.app(|a| a.state.store.dir.clone());
+    let test = |f: &dyn Fn(&crate::window::hearing::Hearing) -> bool| w.app(|a| f(a.hearing.as_ref().unwrap()));
+    let open = |kind| w.app(|a| a.panels.iter().any(|p| p.kind == kind));
+    let slide = |id: u16, v: f64| {
+        let h = w.part(Kind::Hearing, id);
+        win::send(h, TBM_SETPOS, 1, (v * 100.0) as isize);
+        win::send(win::parent(h), WM_HSCROLL, TB_THUMBTRACK as usize, h.0 as isize);
+        w.pump();
+    };
+    // An equalization would spoil the result, so there is a word about it first, once.
+    w.app(|a| a.state.set_gain(3, 4.0, false));
+    w.click(id::TEST);
+    assert!(open(Kind::Introduction) && !open(Kind::Hearing));
+    w.press(Kind::Introduction, UNDERSTOOD);
+    w.press(Kind::Introduction, PROCEED);
+    assert!(open(Kind::Introduction) && !open(Kind::Hearing));
+    w.press(Kind::Introduction, PROCEED);
+    assert!(!open(Kind::Introduction) && open(Kind::Hearing));
+    assert_eq!(w.app(|a| (a.state.settings.string("GUI test", "Hide Equalized"), a.state.settings.string("GUI test", "Hide Introduction"))), ("1".into(), String::new()));
+
+    // The noise sets the start for all tones, and the tone cannot be changed yet.
+    let count = w.app(|a| a.hearing.as_ref().unwrap().test.tones.len());
+    slide(NOISE, -40.2);
+    assert!(test(&|h| h.test.noise == -40.0 && h.volume() == -40.0));
+    slide(TONE, -60.0);
+    assert!(test(&|h| h.volume() == -40.0 && h.test.tested(0) == 0));
+    assert_eq!(win::text(w.part(Kind::Hearing, NOISE_DB)), "-40 dB");
+    w.press(Kind::Hearing, START);
+    slide(TONE, -60.3);
+    slide(NOISE, -20.0);
+    assert!(test(&|h| h.test.noise == -40.0 && h.volume() == -60.5 && h.test.tested(0) == 1));
+    // The wheel and keys go one step, however far the slider jumped.
+    let tone = w.part(Kind::Hearing, TONE);
+    win::send(tone, TBM_SETPOS, 1, -5500);
+    for _ in 0..3 { win::send(win::parent(tone), WM_HSCROLL, TB_LINEDOWN as usize, tone.0 as isize); }
+    w.pump();
+    assert!(test(&|h| h.volume() == -60.0));
+    assert_eq!(win::text(w.part(Kind::Hearing, RESULT)), "Both ears*");
+    let key = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| w.app(|a| { let h = a.panels.iter().find(|p| p.kind == Kind::Hearing).unwrap().hwnd; a.panel_key(h, k) });
+    assert!(key(windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT) && test(&|h| h.test.current == h.test.tones.len() / 2 - 1 && h.volume() == -40.0));
+    slide(TONE, -45.0);
+    for _ in 0..count { w.press(Kind::Hearing, HIGHER); }
+    assert!(test(&|h| h.test.current == h.test.tones.len() - 1));
+    assert!(win::style(w.part(Kind::Hearing, HIGHER)) & WS_DISABLED.0 != 0);
+    w.press(Kind::Hearing, STOP);
+    assert!(win::style(w.part(Kind::Hearing, NOISE)) & WS_DISABLED.0 != 0, "the noise stays as it was during the test");
+
+    // The curve can be moved and drawn in every way.
+    let picture = |id: u16| { let h = w.part(Kind::Hearing, id); win::send(win::parent(h), WM_COMMAND, id as usize, h.0 as isize); w.pump(); };
+    picture(UP);
+    assert_eq!(w.app(|a| a.state.settings.string("GUI test", "Contour Offset")), "0.5");
+    picture(BACK);
+    assert_eq!(w.app(|a| a.state.settings.string("GUI test", "Contour Offset")), "0");
+    picture(MUTE_TONE);
+    assert!(win::style(w.part(Kind::Hearing, UNMUTE_TONE)) & WS_VISIBLE.0 != 0);
+    for id in [FINE, SHOW_DIFFERENCE, ON_ZERO] { w.press(Kind::Hearing, id); }
+    assert_ne!(win::style(w.part(Kind::Hearing, ON_ZERO)) & WS_VISIBLE.0, 0);
+    let plot = w.app(|a| a.hearing_plot().unwrap());
+    for (name, whole) in [("whole", true), ("curve", false)] {
+        let file = dir.join(format!("{name}.png"));
+        crate::graph::save_shown(plot, whole, false, &file).unwrap();
+        assert!(std::fs::metadata(&file).unwrap().len() > 1000);
+    }
+    w.pick(Kind::Hearing, CONTOUR, 6);
+    w.choose_in(Kind::Hearing, CONTOUR);
+
+    // Nothing is made of a result that would be lost.
+    w.press(Kind::Hearing, USE);
+    assert!(win::style(w.part(Kind::UseResult, EACH)) & WS_DISABLED.0 != 0);
+    w.press(Kind::UseResult, CREATE);
+    assert!(open(Kind::Hearing));
+    let file = dir.join("My ears");
+    w.answer(&[file.to_str().unwrap()]);
+    w.press(Kind::Hearing, SAVE_TEST);
+    assert_eq!(win::text(w.part(Kind::Hearing, RESULT)), "Both ears - My ears");
+    let saved = w.app(|a| a.hearing.as_ref().unwrap().test.clone());
+    assert_eq!(saved.contour, 6);
+
+    // A new test beside the saved one.
+    w.answer(&["yes"]);
+    w.press(Kind::Hearing, RESET);
+    assert!(test(&|h| h.test.tested(0) == 0));
+    let file = dir.join("My ears.peacetest");
+    w.answer(&[file.to_str().unwrap()]);
+    w.press(Kind::Hearing, COMPARE);
+    assert_eq!(win::text(w.part(Kind::Hearing, OTHER)), "Both ears - My ears");
+    w.press(Kind::Hearing, REMOVE);
+    assert_eq!(win::text(w.part(Kind::Hearing, OTHER)), "");
+    w.pick(Kind::Hearing, EAR, 1);
+    w.choose_in(Kind::Hearing, EAR);
+    w.press(Kind::Hearing, START);
+    slide(TONE, -70.0);
+    w.press(Kind::Hearing, STOP);
+    assert_eq!((win::text(w.part(Kind::Hearing, RESULT)), win::text(w.part(Kind::Hearing, OTHER))), ("Left ear*".into(), "Right ear".into()));
+    // Closing asks, and without an answer the window stays.
+    win::send(win::parent(tone), WM_CLOSE, 0, 0);
+    w.pump();
+    assert!(open(Kind::Hearing));
+    w.answer(&["yes", file.to_str().unwrap()]);
+    w.press(Kind::Hearing, LOAD);
+    assert!(w.app(|a| a.hearing.as_ref().unwrap().test == saved));
+    w.answer(&[dir.join("peace.ini").to_str().unwrap()]);
+    w.press(Kind::Hearing, LOAD);
+    assert!(w.app(|a| a.hearing.as_ref().unwrap().test == saved), "a file without a test changes nothing");
+
+    // From the result to a configuration.
+    w.press(Kind::Hearing, USE);
+    win::set_text(w.part(Kind::UseResult, HIGH), "3000");
+    win::send(win::parent(w.part(Kind::UseResult, HIGH)), WM_COMMAND, HIGH as usize | (EN_KILLFOCUS as usize) << 16, 0);
+    w.pump();
+    w.press(Kind::UseResult, PEAKS);
+    w.answer(&["yes"]);
+    w.press(Kind::UseResult, CREATE);
+    w.check("equalization from the hearing test");
+    w.app(|a| {
+        assert!(a.panels.is_empty() && a.hearing.is_none());
+        assert_eq!((a.state.title(), a.state.config.speakers.len(), a.state.speaker().graphic_eq), ("My ears*".into(), 1, false));
+        let bands = &a.state.speaker().bands[..count];
+        assert_eq!(bands.iter().map(|b| b.freq).collect::<Vec<_>>(), saved.tones.iter().map(|t| t.freq).collect::<Vec<_>>());
+        assert!(bands.iter().any(|b| b.gain > 0.0) && bands.iter().any(|b| b.gain < 0.0) && bands.iter().all(|b| b.gain == 0.0 || (200.0..=3000.0).contains(&b.freq)));
+    });
+}
+
+/// No text of the hearing test touches its neighbour.
+#[test]
+fn the_hearing_test_has_room_in_every_language() {
+    use crate::window::hearing::hearing_id::*;
+    let w = Window::open("hearing room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); });
+        let mut look = |what: &str, kind, id| tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {what}: {t}")));
+        w.app(|a| a.state.set_gain(3, 4.0, false));
+        w.click(id::TEST);
+        look("equalized", Kind::Introduction, PROCEED);
+        w.press(Kind::Introduction, PROCEED);
+        look("introduction", Kind::Introduction, PROCEED);
+        w.press(Kind::Introduction, PROCEED);
+        w.press(Kind::Hearing, SHOW_DIFFERENCE);
+        w.pick(Kind::Hearing, EAR, 1);
+        w.choose_in(Kind::Hearing, EAR);
+        look("test", Kind::Hearing, START);
+        w.press(Kind::Hearing, USE);
+        w.press(Kind::UseResult, PEAKS);
+        look("use", Kind::UseResult, CREATE);
+        w.press(Kind::UseResult, GRAPHIC);
+        w.app(|a| a.close_panel(Kind::Hearing));
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
 /// Thousands of random clicks and values: the window always shows its state,
 /// and at the end the files hold exactly that state.
 #[test]
@@ -1234,9 +1391,9 @@ fn messages_on_the_screen() {
 fn arrow_keys_move_the_sliders() {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let w = Window::open("arrows");
-    let key = |k| w.app(|a| a.key(k));
+    let key = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| w.app(|a| a.key(k));
     let n = w.app(|a| a.state.shown);
-    assert!(key(VK_LEFT));
+    assert!(key(windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT));
     assert_eq!(w.app(|a| a.selected_band), Some(n - 1));
     key(VK_RIGHT);
     let gain = w.app(|a| a.state.speaker().bands[0].gain);

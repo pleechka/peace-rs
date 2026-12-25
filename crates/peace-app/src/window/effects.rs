@@ -160,6 +160,7 @@ impl App {
             for (axis, v) in [("X", r.left), ("Y", r.top)] { self.state.remember("General", &format!("Window {} {axis} Position", kind.name()), &v.to_string()); }
         }
         if kind == Kind::Commands { self.commands_closed(); }
+        if kind == Kind::Hearing { drop(p); return self.hearing_closed(); }
         if kind == Kind::Volume { self.volume_closed(p.hwnd); }
         if kind == Kind::Settings { self.close_panel(Kind::SliderKeys); }
         if kind == Kind::Effects { for k in [Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings] { self.close_panel(k); } }
@@ -178,6 +179,7 @@ impl App {
             Kind::Translate => self.translate_event(e),
             Kind::AutoEq => self.autoeq_event(e),
             Kind::Import => self.import_event(e),
+            Kind::Introduction | Kind::Hearing | Kind::UseResult => self.hearing_event(e),
             Kind::Graph | Kind::GraphSettings | Kind::GraphSelect | Kind::GraphSave => self.graph_event(e),
             Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider => self.notes_event(e),
         }

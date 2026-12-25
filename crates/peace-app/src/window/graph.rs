@@ -263,7 +263,7 @@ impl App {
         Scene {
             limit: self.graph_limit(), graphic: s.graphic_eq, base, rate, handles, bands, dragging: matches!(self.graph.drag, Some(Drag::Handles { moved: true, .. })),
             off: if self.state.on { "" } else { self.texts.get(3403) }, device: format!("{name}{}{}kHz", if name.is_empty() { "" } else { " - " }, num::text(rate / 1000.0)),
-            measurement: self.graph.measurement.clone(), overlay: self.graph.overlay.clone(), settings,
+            measurement: self.graph.measurement.clone(), overlay: self.graph.overlay.clone(), results: None, settings,
         }
     }
 
@@ -652,7 +652,7 @@ impl App {
             p.radio(WHOLE, M + 20, M + 20, t(3453), "", true, true);
             p.radio(ONLY_CURVE, M + 20, M + 40, t(3454), "", false, false);
             p.check(WITH_PICTURE, M, M + 68, t(3456), "", false);
-            p.enable(WITH_PICTURE, a.graph.overlay.is_some());
+            p.enable(WITH_PICTURE, a.graph.overlay.is_some() && a.hearing.is_none());
             let w = p.width(t(3460)).max(88);
             p.button(SAVE_BUTTON, M, 160 - 25 - M, w, t(3460), "");
             p.button(2, 2 * M + w, 160 - 25 - M, p.width(t(3465)).max(88), t(3465), "");
@@ -660,18 +660,24 @@ impl App {
     }
 
     fn save_graph(&mut self) {
-        let (Some(p), Some(plot)) = (self.panel(Kind::GraphSave), self.plot()) else { return };
+        let (Some(p), Some(plot)) = (self.panel(Kind::GraphSave), self.hearing_plot().or(self.plot())) else { return };
         let (whole, picture) = (p.checked(WHOLE), p.checked(WITH_PICTURE));
         // The frequencies of a straight curve would be taken for logarithms later.
         if !whole && self.graph.settings.linear() { return self.tell(self.texts.get(3455)); }
+        self.close_panel(Kind::GraphSave);
+        self.save_picture(plot, whole, picture);
+    }
+
+    /// Saves a graph, or only its curve, under the next free name.
+    pub(super) fn save_picture(&mut self, plot: HWND, whole: bool, picture: bool) {
         let what = if whole { self.texts.get(3453).to_string() } else { format!("{} {}", self.texts.get(3453), self.texts.get(3454)) };
         let plain = |s: &str| s.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect::<String>();
-        let name = plain(&format!("{what} - {} {} - ", self.texts.get(3402), self.state.speaker().name));
+        let of = if self.hearing.is_some() { self.texts.get(6511).to_string() } else { format!("{} {}", self.texts.get(3402), self.state.speaker().name) };
+        let name = plain(&format!("{what} - {of} - "));
         let folder = if self.answers.is_some() { self.state.store.dir.clone() } else { crate::log::path().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default() }.join(format!("{SHORT} graph saves"));
         let ending = if whole { "png" } else { graph::CURVE_FILE };
         let file = (1..).map(|n| folder.join(format!("{name}{n:03}.{ending}"))).find(|f| !f.exists()).unwrap_or_default();
         let saved = std::fs::create_dir_all(&folder).and_then(|_| graph::save_shown(plot, whole, picture, &file));
-        self.close_panel(Kind::GraphSave);
         match saved { Ok(()) => self.tell(&self.texts.with(3452, &file.display().to_string())), Err(e) => self.tell(&format!("{}: {e}", file.display())) }
     }
 
