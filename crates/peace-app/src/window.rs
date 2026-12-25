@@ -1,10 +1,12 @@
 //! The main window: creates Peace's controls and connects them to the state.
 use crate::{
+    start::Show,
     audio::{self, Audio, Command},
     form::{self, Form},
     graph::{self, Curve},
     lang::Texts,
     layout::{self, id::{self, band, band_of}, Class, Font, Item, Layout, Params, Sizes},
+    editor::Editor,
     level, measure,
     panel::{self, Panel},
     picture::{Icon, Pictures, FILTERS},
@@ -21,12 +23,17 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED},
+        System::DataExchange::COPYDATASTRUCT,
         UI::{Controls::{Dialogs::*, *}, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 
+pub mod commands;
 pub mod effects;
+pub mod extras;
 
+/// The curve is calculated for this sample rate.
+const RATE: f64 = 48000.0;
 pub const TITLE: &str = concat!("Peter's Equalizer APO Configuration Extension (Peace-rs) ", env!("CARGO_PKG_VERSION"));
 const SHORT: &str = "Peace-rs";
 pub const CLASS: PCWSTR = w!("PeaceRs");
@@ -35,8 +42,6 @@ const PEACE: PCWSTR = w!("https://sourceforge.net/projects/peace-equalizer-apo-e
 
 /// Messages the window sends to itself.
 const TRAY: u32 = WM_APP + 6;
-/// A second start shows the first window instead.
-pub const SHOW: u32 = WM_APP + 7;
 const RIGHT_CLICK: u32 = WM_APP + 10;
 const WHEEL: u32 = WM_APP + 11;
 const WRITTEN: u32 = WM_APP + 12;
@@ -47,6 +52,8 @@ const TEXT_CALLBACK: *mut u16 = -1isize as _;
 
 const SAVE_TIMER: usize = 1;
 const MEASURE_TIMER: usize = 2;
+const EDITOR_TIMER: usize = 3;
+const NOTICE_TIMER: usize = 4;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -59,6 +66,10 @@ pub struct Options {
     pub demo: bool,
     pub measure: Option<(Duration, PathBuf)>,
     pub language: Option<String>,
+    /// A configuration to activate at the start.
+    pub preset: Option<String>,
+    /// Start in the notification area.
+    pub hidden: bool,
 }
 
 pub struct App {
@@ -76,6 +87,10 @@ pub struct App {
     pub panels: Vec<Panel>,
     /// Whether balance, bass and treble are in the main window.
     rows: [bool; 3],
+    editor: Option<Editor>,
+    /// The size of the commands window was changed.
+    resized: bool,
+    notice: HWND,
     /// What the lists show.
     lists: RefCell<HashMap<u16, Vec<String>>>,
     icon: Icon,
@@ -125,13 +140,17 @@ pub fn create(options: Options) -> HWND {
     }
 }
 
-pub fn run(options: Options) {
+pub fn run(mut options: Options) {
     let measured = options.measure.as_ref().map(|m| m.0);
+    let (preset, hidden) = (options.preset.take(), options.hidden);
     let hwnd = create(options);
+    with(hwnd, |a| if let Some(name) = preset { a.activate(&name); });
     // SAFETY: plain window calls and the usual message loop.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        if hidden { with(hwnd, |a| a.hide()); } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+        }
         if let Some(length) = measured {
             measure::start();
             SetTimer(Some(hwnd), MEASURE_TIMER, 500, None);
@@ -227,7 +246,7 @@ impl App {
         let number = |section, key, default| ini.number(section, key, default);
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
-            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Rc::new(Fonts::new()), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon,
+            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Rc::new(Fonts::new()), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
             sizes: Sizes::from_settings(ini), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: number("General", "Pre Amplifying Hotkey Step", 1.0).abs().max(0.1),
@@ -620,7 +639,6 @@ impl App {
 
     fn curve(&self) -> (String, Curve) {
         const POINTS: usize = 500;
-        const RATE: f64 = 48000.0;
         let s = self.state.speaker();
         let places: Vec<f64> = (0..POINTS).map(|i| graph::frequency(i, POINTS)).collect();
         let note = if self.state.on { String::new() } else { self.texts.get(3403).into() };
@@ -635,6 +653,7 @@ impl App {
 
     /// After every change of a value.
     fn changed(&mut self) {
+        self.fill_commands(false);
         self.fill_message();
         self.fill_title();
         self.fill_speaker_lines();
@@ -710,7 +729,9 @@ impl App {
             panel::CLOSED => if let Some(kind) = panel::Kind::from(w) { self.close_panel(kind) },
             graph::CLOSED => self.graph = HWND::default(),
             TRAY => self.tray_message(l as u32),
-            SHOW => self.reveal(),
+            WM_COPYDATA => return Some(self.request(l) as isize),
+            WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
+            WM_TIMER if w == NOTICE_TIMER => self.end_notice(),
             WM_QUERYENDSESSION => {
                 self.finish_edit();
                 self.state.save_current();
@@ -974,6 +995,10 @@ impl App {
             },
             id::GRAPH => self.toggle_graph(),
             id::EFFECTS | id::EFFECTS_ON => self.open_effects(),
+            id::COMMANDS | id::COMMANDS_ON => self.open_commands(),
+            id::PREDEFINED => self.open_predefined(),
+            id::SHORTCUT => self.open_shortcut(),
+            id::EXPORT => self.open_export(),
             id::SAVE => self.save_dialog(),
             id::RENAME => self.rename_dialog(),
             id::DELETE => self.delete(),
@@ -1007,7 +1032,6 @@ impl App {
     fn not_ported(&mut self, control: u16) {
         let more = match control {
             id::AUTOEQ => self.texts.own("Download the ParametricEQ.txt of your headphones from the AutoEq project and open it with Import.", "Скачайте ParametricEQ.txt своих наушников из проекта AutoEq и откройте его кнопкой «Импорт»."),
-            id::COMMANDS | id::COMMANDS_ON => self.texts.own("What is stored in your configurations still works.", "То, что уже сохранено в ваших конфигурациях, продолжает работать."),
             _ => "",
         };
         let text = self.texts.own("This part of Peace has not been ported yet.", "Эта часть Peace ещё не перенесена.");
@@ -1039,7 +1063,9 @@ impl App {
         self.activate(&name);
     }
 
-    fn activate(&mut self, name: &str) {
+    pub fn activate(&mut self, name: &str) {
+        self.stop_editor();
+        self.state.trial = None;
         let bands = self.state.shown;
         match self.state.activate(name) {
             Ok(()) => {
@@ -1048,6 +1074,7 @@ impl App {
                 self.problem = None;
                 self.selected_band = None;
                 if self.state.shown != bands { self.rebuild_and_graph(); } else { self.reload(); }
+                self.fill_commands(true);
             }
             Err(e) => {
                 self.problem = Some(format!("{name}: {e}"));
@@ -1119,16 +1146,73 @@ impl App {
     // ------------------------------------------------------------ questions
 
     /// Volume changes that arrive during a dialog are lost, so ask for them again.
+    /// Nothing else can be clicked while a dialog is open. Gives the window the dialog belongs to.
+    fn dialog_start(&self) -> HWND {
+        // SAFETY: plain window calls.
+        unsafe {
+            let active = GetActiveWindow();
+            let front = self.panels.iter().map(|p| p.hwnd).find(|h| *h == active).unwrap_or(self.hwnd);
+            for h in self.panels.iter().map(|p| p.hwnd).chain([self.hwnd]).filter(|h| *h != front) { let _ = EnableWindow(h, false); }
+            front
+        }
+    }
+
     fn dialog_done(&self) {
+        // SAFETY: plain window calls.
+        for h in self.panels.iter().map(|p| p.hwnd).chain([self.hwnd]) { unsafe { let _ = EnableWindow(h, true); } }
         self.audio.tell(Command::DefaultDevice);
     }
 
     fn message_box(&mut self, text: &str, style: MESSAGEBOX_STYLE) -> bool {
         if let Some(a) = &mut self.answers { return !a.is_empty() && a.remove(0) == "yes"; }
         // SAFETY: the strings outlive the call.
-        let answer = unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(text), w!("Peace-rs"), style) };
+        let answer = unsafe { MessageBoxW(Some(self.dialog_start()), &HSTRING::from(text), w!("Peace-rs"), style) };
         self.dialog_done();
         answer == IDYES || answer == IDOK
+    }
+
+    /// A short message at the mouse that goes away by itself.
+    fn notice(&mut self, text: &str) {
+        if self.answers.is_some() { return; }
+        self.end_notice();
+        let text = HSTRING::from(text);
+        // SAFETY: plain window calls; the text is copied.
+        unsafe {
+            let Ok(h) = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX | TTS_BALLOON), 0, 0, 0, 0, Some(self.hwnd), None, Some(win::instance()), None) else { return };
+            let tool = TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_TRACK | TTF_ABSOLUTE, hwnd: self.hwnd, lpszText: PWSTR(text.as_ptr() as _), ..Default::default() };
+            win::send(h, TTM_ADDTOOLW, 0, &tool as *const _ as isize);
+            let p = win::cursor();
+            win::send(h, TTM_TRACKPOSITION, 0, (p.y as i16 as u16 as isize) << 16 | p.x as i16 as u16 as isize);
+            win::send(h, TTM_TRACKACTIVATE, 1, &tool as *const _ as isize);
+            self.notice = h;
+            SetTimer(Some(self.hwnd), NOTICE_TIMER, 3000, None);
+        }
+    }
+
+    fn end_notice(&mut self) {
+        // SAFETY: a window and a timer of this program.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), NOTICE_TIMER);
+            if !self.notice.is_invalid() { let _ = DestroyWindow(std::mem::take(&mut self.notice)); }
+        }
+    }
+
+    /// What a second start of the program wants.
+    fn request(&mut self, l: isize) -> bool {
+        // SAFETY: Windows copied the data for the time of this message.
+        let data = unsafe {
+            let copy = &*(l as *const COPYDATASTRUCT);
+            if copy.dwData != REQUEST || copy.lpData.is_null() || copy.cbData < 2 { return false; }
+            std::slice::from_raw_parts(copy.lpData as *const u16, copy.cbData as usize / 2).to_vec()
+        };
+        let name = String::from_utf16_lossy(&data[1..]);
+        if self.state.presets.contains(&name) { self.activate(&name); }
+        match data[0] {
+            1 => self.reveal(),
+            2 => self.hide(),
+            _ => {}
+        }
+        true
     }
 
     fn ask(&mut self, text: &str) -> bool {
@@ -1149,7 +1233,7 @@ impl App {
         f.edit(100, 15, 35, 390, text);
         f.button(form::OK, 220, 65, "OK");
         f.button(form::CANCEL, 317, 65, self.texts.get(2360));
-        let done = f.show(self.hwnd);
+        let done = f.show(self.dialog_start());
         self.dialog_done();
         done.then_some(answer)
     }
@@ -1179,7 +1263,7 @@ impl App {
         f.edit(103, x, 232, 515 - x, &c.web_page);
         f.button(form::OK, 15, 265, t(220));
         f.button(form::CANCEL, 113, 265, t(2360));
-        let done = f.show(self.hwnd);
+        let done = f.show(self.dialog_start());
         self.dialog_done();
         if !done { return; }
         let [name, number, description, page] = answer;
@@ -1257,7 +1341,7 @@ impl App {
     fn choose_file(&mut self) -> Option<PathBuf> {
         let mut file = [0u16; 1024];
         let mut o = OPENFILENAMEW {
-            lStructSize: size_of::<OPENFILENAMEW>() as u32, hwndOwner: self.hwnd, lpstrFile: PWSTR(file.as_mut_ptr()), nMaxFile: file.len() as u32,
+            lStructSize: size_of::<OPENFILENAMEW>() as u32, hwndOwner: self.dialog_start(), lpstrFile: PWSTR(file.as_mut_ptr()), nMaxFile: file.len() as u32,
             lpstrFilter: w!("Equalizer APO, AutoEq, REW, Peace (*.txt, *.peace)\0*.txt;*.peace\0*.*\0*.*\0"), Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, ..Default::default()
         };
         // SAFETY: the buffers outlive the call.
@@ -1326,7 +1410,7 @@ impl App {
             f.edit(RULE, 30, 247, 400, if targets.contains('=') { &targets } else { "" });
             f.button(form::OK, 10, 285, t(2350));
             f.button(form::CANCEL, 108, 285, t(2360));
-            let done = f.show(self.hwnd);
+            let done = f.show(self.dialog_start());
             self.dialog_done();
             done.then_some(result)
         };
@@ -1409,6 +1493,7 @@ impl App {
         // SAFETY: plain window calls.
         unsafe {
             if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_HIDE); }
+            for p in &self.panels { let _ = ShowWindow(p.hwnd, SW_HIDE); }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.watch_visible(false);
@@ -1419,6 +1504,7 @@ impl App {
         unsafe {
             let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
             if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_SHOWNA); }
+            for p in &self.panels { let _ = ShowWindow(p.hwnd, SW_SHOWNA); }
             let _ = SetForegroundWindow(self.hwnd);
         }
         if self.tray.is_some() {
@@ -1480,6 +1566,8 @@ impl App {
 
     pub fn close(&mut self) {
         self.finish_edit();
+        self.stop_editor();
+        while let Some(kind) = self.panels.last().map(|p| p.kind) { self.close_panel(kind); }
         if self.state.unsaved { self.state.save_current(); }
         if self.state.store.live && self.state.allowed() {
             let r = win::window_rect(self.hwnd);
@@ -1629,16 +1717,28 @@ impl App {
     }
 }
 
-/// Whether another peace-rs works on the real settings already; it is shown then.
-pub fn show_running() -> bool {
-    // SAFETY: plain window lookup.
-    let Ok(h) = (unsafe { FindWindowW(CLASS, None) }) else { return false };
-    let mut process = 0;
-    // SAFETY: the other program may take the foreground only if this one lets it.
+/// Marks the window that works on the real settings, not on a copy of them.
+const LIVE: PCWSTR = w!("PeaceRsLive");
+/// The number of our WM_COPYDATA messages: what to do with the window, then the name of a configuration.
+const REQUEST: usize = 0x5045_4143;
+
+/// Passes the wish of a second start on. False when no other peace-rs works on the real settings.
+pub fn tell_running(preset: &str, show: Show) -> bool {
+    // SAFETY: plain window calls; the data outlives the call that sends it.
     unsafe {
-        GetWindowThreadProcessId(h, Some(&mut process));
-        let _ = AllowSetForegroundWindow(process);
+        let mut before = None;
+        loop {
+            let Ok(h) = FindWindowExW(None, before, CLASS, None) else { return false };
+            before = Some(h);
+            if GetPropW(h, LIVE).is_invalid() { continue; }
+            let mut process = 0;
+            GetWindowThreadProcessId(h, Some(&mut process));
+            // The other program may take the foreground only if this one lets it.
+            let _ = AllowSetForegroundWindow(process);
+            let data: Vec<u16> = [show as u16].into_iter().chain(preset.encode_utf16()).collect();
+            let copy = COPYDATASTRUCT { dwData: REQUEST, cbData: data.len() as u32 * 2, lpData: data.as_ptr() as _ };
+            let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&copy as *const _ as isize), SMTO_ABORTIFHUNG, 5000, None);
+            return true;
+        }
     }
-    win::post(h, SHOW, 0, 0);
-    true
 }

@@ -29,6 +29,11 @@ pub fn build(c: &Config, device: &str, write_all: bool) -> String {
     before + &device + &after_device + &filters + &after
 }
 
+/// What the program itself adds: the filters and effects without the user's commands.
+pub fn program(c: &Config, write_all: bool) -> String {
+    filters(c, write_all)
+}
+
 /// Silence, for the mute button.
 pub fn build_mute(device: &str) -> String {
     build_off(device) + "Preamp: -1000 dB"

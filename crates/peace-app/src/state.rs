@@ -20,6 +20,10 @@ pub struct State {
     pub blocked: bool,
     /// Something was changed since the last write of "Last Configuration".
     pub unsaved: bool,
+    /// Commands that are only tried out.
+    pub trial: Option<[String; 3]>,
+    /// Files with the commands while the Configuration Editor has them.
+    pub includes: Option<[&'static str; 2]>,
     writer: Writer,
     write_all: bool,
     snap: f64,
@@ -30,7 +34,7 @@ impl State {
         let limits = Limits::default();
         let mut state = State {
             settings: store.settings(), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), selected: String::new(),
-            changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, write_all: false, snap: 0.1, store, limits, writer,
+            changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, trial: None, includes: None, write_all: false, snap: 0.1, store, limits, writer,
         };
         state.reload();
         state
@@ -79,13 +83,48 @@ impl State {
     /// Hands the current state to the writer thread.
     pub fn send(&mut self) {
         if !self.allowed() { return; }
-        // Equalizer APO looks for each word in the device's names and its GUID.
-        let c = &self.config;
-        let device = [c.device.replace(',', ""), c.device_guid.clone()].join(" ").trim().to_string();
-        let device = if c.device.trim().is_empty() { String::new() } else { device };
+        let device = self.device();
         self.writer.output(if self.muted { apo::build_mute(&device) }
             else if !self.on { apo::build_off(&device) }
-            else { apo::build(c, &device, self.write_all) });
+            else { apo::build(&self.output(), &device, self.write_all) });
+    }
+
+    /// Equalizer APO looks for each word in the device's names and its GUID.
+    fn device(&self) -> String {
+        let c = &self.config;
+        if c.device.trim().is_empty() { return String::new(); }
+        [c.device.replace(',', ""), c.device_guid.clone()].join(" ").trim().to_string()
+    }
+
+    /// The configuration with the commands that count at the moment.
+    fn output(&self) -> std::borrow::Cow<'_, Config> {
+        if self.trial.is_none() && self.includes.is_none() { return std::borrow::Cow::Borrowed(&self.config); }
+        let mut c = self.config.clone();
+        if let Some([before, after_device, after]) = self.trial.clone() {
+            (c.commands_before, c.commands_after_device, c.commands_after) = (before, after_device, after);
+        }
+        if let Some([after_device, after]) = self.includes {
+            (c.commands_after_device, c.commands_after) = (format!("Include: {after_device}"), format!("Include: {after}"));
+        }
+        std::borrow::Cow::Owned(c)
+    }
+
+    /// The device line and the commands this program makes, to show them.
+    pub fn program(&self) -> (String, String) {
+        let device = self.device();
+        let device = if device.is_empty() { "all" } else { &device };
+        (format!("Device: {device}"), apo::program(&self.config, self.write_all))
+    }
+
+    /// The user's commands: before the configuration, after the device and after the configuration.
+    pub fn commands(&self) -> [String; 3] {
+        let c = &self.config;
+        [c.commands_before.clone(), c.commands_after_device.clone(), c.commands_after.clone()]
+    }
+
+    pub fn set_commands(&mut self, [before, after_device, after]: [String; 3]) {
+        let c = &mut self.config;
+        (c.commands_before, c.commands_after_device, c.commands_after) = (before, after_device, after);
     }
 
     pub fn edited(&mut self) {

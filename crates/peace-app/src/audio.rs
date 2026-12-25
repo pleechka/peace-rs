@@ -63,9 +63,11 @@ pub struct Audio {
 
 impl Audio {
     /// `demo` moves the bars without sound, for measurements and pictures.
+    /// Without any frames (`fps` is 0) the sound devices are left alone.
     pub fn start(window: HWND, fps: f32, demo: bool) -> Self {
         let (commands, rx) = mpsc::channel();
         let devices = Arc::new(Mutex::new(Vec::new()));
+        if fps == 0.0 { return Audio { commands, devices, thread: None }; }
         let (tx, list, window) = (commands.clone(), devices.clone(), window.0 as isize);
         let thread = thread::Builder::new().name("audio".into()).spawn(move || {
             // SAFETY: COM is initialised for this thread and all its objects are gone when `run` returns.

@@ -30,10 +30,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export }
 
 impl Kind {
-    const ALL: [Kind; 5] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings];
+    const ALL: [Kind; 9] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -41,7 +41,14 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
+            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Predefined => "",
         }
+    }
+    /// A list that disappears when something else is clicked.
+    fn popup(self) -> bool { self == Kind::Predefined }
+    /// The smallest inner size of a window whose size can be changed.
+    pub fn smallest(self) -> Option<(i32, i32)> {
+        match self { Kind::Commands => Some((5 + 6 * 93 + 150, 450)), _ => None }
     }
 }
 
@@ -67,7 +74,6 @@ pub struct Setup<'a> {
     pub size: (i32, i32),
     /// Where the window was the last time; in the middle otherwise.
     pub at: Option<(i32, i32)>,
-    pub resizable: bool,
     pub icon: HICON,
 }
 
@@ -77,7 +83,9 @@ type Area = (i32, i32, i32, i32);
 impl Panel {
     pub fn new(owner: HWND, fonts: Rc<Fonts>, s: Setup) -> Panel {
         win::register(CLASS, Some(procedure), s.icon);
-        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if s.resizable { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) };
+        let style = if s.kind.popup() { WS_POPUP | WS_DLGFRAME } else {
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if s.kind.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) }
+        };
         let (_, _, fw, fh) = win::frame(style, WINDOW_EX_STYLE(0));
         let (w, h) = (s.size.0 + fw, s.size.1 + fh);
         let around = win::window_rect(owner);
@@ -133,6 +141,27 @@ impl Panel {
         for l in lines { win::send_text(h, CB_ADDSTRING, 0, l); }
         win::send(h, CB_SETCURSEL, chosen, 0);
         h
+    }
+    pub fn radio(&self, id: u16, x: i32, y: i32, text: &str, tip: &str, on: bool, first: bool) {
+        let h = self.add(id, win::BUTTON, (x, y, self.width(text) + 16, 18), 0x0000_0009 | if first { 0x0003_0000 } else { 0 }, 0, Font::Normal, text, tip);
+        win::send(h, BM_SETCHECK, on as usize, 0);
+    }
+    pub fn group(&self, area: Area, text: &str) {
+        self.add(0, win::BUTTON, area, 0x0000_0007, 0, Font::Normal, text, "");
+    }
+    pub fn list(&self, id: u16, area: Area, lines: &[&str], tip: &str) -> HWND {
+        let h = self.add(id, w!("ListBox"), area, 0x0031_0101, 0x200, Font::Normal, "", tip);
+        for l in lines { win::send_text(h, LB_ADDSTRING, 0, l); }
+        win::send(h, LB_SETHORIZONTALEXTENT, lines.iter().map(|l| self.width(l)).max().unwrap_or(0) as usize, 0);
+        h
+    }
+    /// A field for several lines.
+    pub fn lines(&self, id: u16, area: Area, read_only: bool, tip: &str) -> HWND {
+        self.add(id, win::EDIT, area, 0x0031_10C4 | if read_only { 0x800 } else { 0 }, 0x200, Font::Normal, "", tip)
+    }
+    pub fn place(&self, id: u16, (x, y, w, h): Area) {
+        // SAFETY: plain window call.
+        unsafe { let _ = SetWindowPos(self.item(id), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE); }
     }
     /// A slider whose lowest value is at the right or at the bottom.
     pub fn slider(&self, id: u16, area: Area, style: u32, (low, high): (i32, i32), (tick, thumb, page): (i32, i32, i32)) -> HWND {
@@ -283,7 +312,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 win::send(knob, msg, w.0, (own.y as i16 as u16 as isize) << 16 | own.x as i16 as u16 as isize);
             }
         }
-        WM_SIZE => { tell(0, RESIZED, l.0); }
+        WM_SIZE => tell(0, RESIZED, l.0),
+        WM_ACTIVATE if w.0 & 0xFFFF == 0 && Kind::from(kind).is_some_and(Kind::popup) => win::post(owner, CLOSED, kind, 0),
+        WM_GETMINMAXINFO => if let Some((w, height)) = Kind::from(kind).and_then(Kind::smallest) {
+            let (_, _, fw, fh) = win::frame(WINDOW_STYLE(win::style(h)), WINDOW_EX_STYLE(0));
+            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w + fw, y: height + fh };
+        },
         WM_CLOSE => win::post(owner, CLOSED, kind, 0),
         WM_CTLCOLORSTATIC if LINKS.contains(&(GetDlgCtrlID(HWND(l.0 as _)) as u16)) => {
             let dc = HDC(w.0 as _);

@@ -45,8 +45,13 @@ impl Window {
         w
     }
 
+    /// Opening the sound devices takes most of the time a window needs, so only one test does it.
     fn start(&mut self, language: &str) {
-        self.h = window::create(Options { dir: Some(self.dir.clone()), fps: 60.0, demo: false, measure: None, language: Some(language.into()) });
+        self.start_with(language, 0.0);
+    }
+
+    fn start_with(&mut self, language: &str, fps: f32) {
+        self.h = window::create(Options { dir: Some(self.dir.clone()), fps, demo: false, measure: None, language: Some(language.into()), preset: None, hidden: false });
         self.app(|a| a.answers = Some(Vec::new()));
     }
 
@@ -192,6 +197,16 @@ fn opening_and_closing_writes_nothing() {
 }
 
 /// A visible window gets more messages while it closes than a hidden one.
+#[test]
+fn sound_devices_open_and_close() {
+    let mut w = Window::open("sound");
+    w.close();
+    w.start_with("English", 60.0);
+    std::thread::sleep(Duration::from_millis(500));
+    w.app(|a| a.audio.tell(crate::audio::Command::DefaultDevice));
+    w.close();
+}
+
 #[test]
 fn a_visible_window_closes() {
     let mut w = Window::open("visible");
@@ -694,4 +709,141 @@ fn effects_in_the_main_window() {
     w.close();
     w.start("English");
     assert_eq!((w.text(id::BALANCE), win::client(w.h).bottom), ("0.5".into(), height + 3 * 28));
+}
+
+/// Tells a window what one of its lists or menus would.
+fn notify(control: HWND, code: u32) {
+    // SAFETY: plain window call.
+    let id = unsafe { GetDlgCtrlID(control) } as u16;
+    win::send(win::parent(control), WM_COMMAND, id as usize | (code as usize) << 16, control.0 as isize);
+}
+
+#[test]
+fn own_commands() {
+    use crate::window::commands::command_id::*;
+    let w = Window::open("commands");
+    let output = |w: &Window| { w.app(|a| a.state.send()); let mut last = String::new(); for _ in 0..100 { std::thread::sleep(Duration::from_millis(10)); let now = w.read("peace.txt"); if now == last { break; } last = now; } last };
+    let plain = output(&w);
+    w.click(id::COMMANDS);
+    // An example goes to where the cursor is.
+    let list = w.part(Kind::Commands, EXAMPLES);
+    assert_eq!(win::send(list, LB_GETCOUNT, 0, 0), 12);
+    win::send(list, LB_SETCURSEL, 0, 0);
+    w.answer(&["yes"]);
+    notify(list, LBN_SELCHANGE);
+    w.pump();
+    assert_eq!(win::text(w.part(Kind::Commands, FIELD)), "Copy: L2=L\r\nCopy: R2=R");
+    win::set_text(w.part(Kind::Commands, FIELD + 2), "  Preamp: -1 dB\r\n\r\n");
+    // Trying out stores nothing.
+    w.press(Kind::Commands, TEST);
+    assert_eq!(output(&w), format!("Copy: L2=L\r\nCopy: R2=R\r\n{plain}Preamp: -1 dB\r\n"));
+    assert!(w.app(|a| !a.state.changed && !a.state.has_commands()));
+    w.press(Kind::Commands, PANIC);
+    assert!(output(&w).starts_with("Channel: All\r\nPreamp: -30 dB\r\nDevice: all\r\n"));
+    w.press(Kind::Commands, RESET);
+    assert_eq!((output(&w), win::text(w.part(Kind::Commands, FIELD))), (plain.clone(), String::new()));
+    assert!(plain.ends_with(&win::text(w.part(Kind::Commands, PROGRAM))) && plain.starts_with(&win::text(w.part(Kind::Commands, DEVICE))));
+    // Closing the window ends the trial.
+    win::set_text(w.part(Kind::Commands, FIELD + 1), "Delay: 5 ms");
+    w.press(Kind::Commands, TEST);
+    w.press(Kind::Commands, CANCEL);
+    assert_eq!(output(&w), plain);
+    w.click(id::COMMANDS);
+    win::set_text(w.part(Kind::Commands, FIELD + 1), "Delay: 5 ms");
+    w.press(Kind::Commands, SAVE);
+    assert!(output(&w).starts_with("Device: all\r\nDelay: 5 ms\r\n"));
+    assert!(w.app(|a| a.state.changed && a.state.has_commands() && a.panels.is_empty()));
+    assert_eq!(w.app(|a| preset::read(&preset::write(&a.state.config), &Limits::default()).commands_after_device), "Delay: 5 ms");
+    // Another size moves the controls and is remembered.
+    w.click(id::COMMANDS_ON);
+    assert_eq!(win::text(w.part(Kind::Commands, FIELD + 1)), "Delay: 5 ms");
+    let window = win::parent(w.part(Kind::Commands, FIELD));
+    unsafe { SetWindowPos(window, None, 0, 0, 1100, 800, SWP_NOMOVE | SWP_NOZORDER).unwrap(); }
+    w.pump();
+    let (inner, button) = (win::client(window), win::window_rect(w.part(Kind::Commands, PANIC)));
+    assert_eq!(win::window_rect(window).right - button.right, 5 + (1100 - inner.right) / 2);
+    w.press(Kind::Commands, CANCEL);
+    assert!(w.read("peace.ini").contains(&format!("Commands Window Width={}", inner.right)));
+}
+
+#[test]
+fn predefined_configurations() {
+    use crate::window::extras::extra_id::*;
+    let w = Window::open("predefined");
+    fs::remove_file(w.dir.join("Vocal.peace")).unwrap();
+    w.app(|a| a.state.presets.retain(|p| p != "Vocal"));
+    let choose = |name: &str| {
+        w.click(id::PREDEFINED);
+        let list = w.part(Kind::Predefined, LIST);
+        let text: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let i = win::send(list, LB_FINDSTRINGEXACT, usize::MAX, text.as_ptr() as isize);
+        assert!(i >= 0 && win::send(list, LB_GETCOUNT, 0, 0) > 80);
+        win::send(list, LB_SETCURSEL, i as usize, 0);
+        notify(list, LBN_SELCHANGE);
+        w.pump();
+    };
+    choose("Vocal");
+    assert!(w.app(|a| a.panels.is_empty() && a.state.presets.contains(&"Vocal".into())));
+    let original = fs::read(w.dir.join("Vocal.peace")).unwrap();
+    // Existing ones are only replaced after a question.
+    for (answer, same) in [("no", false), ("yes", true)] {
+        fs::write(w.dir.join("Vocal.peace"), "mine").unwrap();
+        w.answer(&[answer]);
+        choose("Vocal");
+        assert_eq!(fs::read(w.dir.join("Vocal.peace")).unwrap() == original, same);
+    }
+}
+
+#[test]
+fn shortcuts() {
+    use crate::window::extras::extra_id::*;
+    let w = Window::open("shortcut");
+    w.click(id::SHORTCUT);
+    let enabled = |id| win::style(w.part(Kind::Shortcut, id)) & WS_DISABLED.0 == 0;
+    assert!(enabled(PRESET) && !enabled(REMOVE));
+    w.press(Kind::Shortcut, CREATE);
+    // The texts in these files are UTF-16; without the zeros plain ones can be read.
+    let link = |name: &str| String::from_utf8_lossy(&fs::read(w.dir.join(name)).unwrap().into_iter().filter(|b| *b != 0).collect::<Vec<_>>()).into_owned();
+    assert!(link("Peace-rs - Rock.lnk").contains("\"Rock\" \"start\" \"stay\" --config-dir"));
+    w.click(id::SHORTCUT);
+    w.press(Kind::Shortcut, STARTUP);
+    assert!(!enabled(PRESET) && enabled(REMOVE));
+    w.press(Kind::Shortcut, CREATE);
+    assert!(link("Peace-rs.lnk").contains("\"\" \"start\" \"hide\""));
+    w.click(id::SHORTCUT);
+    w.press(Kind::Shortcut, STARTUP);
+    w.press(Kind::Shortcut, REMOVE);
+    assert!(!w.dir.join("Peace-rs.lnk").exists());
+}
+
+#[test]
+fn exporting() {
+    use crate::window::extras::extra_id::*;
+    let w = Window::open("export");
+    w.click(id::EXPORT);
+    let file = w.dir.join("curve");
+    w.answer(&[&file.to_string_lossy()]);
+    w.press(Kind::Export, FILE);
+    w.press(Kind::Export, EXPORT);
+    assert!(w.read("curve.txt").starts_with("FilterCurve:f0=\"10\""));
+    let version = w.part(Kind::Export, VERSION);
+    win::send(version, CB_SETCURSEL, 1, 0);
+    notify(version, CBN_SELCHANGE);
+    w.pump();
+    w.press(Kind::Export, EXPORT);
+    assert!(w.read("curve.xml").contains("<curve name=\"curve\">"));
+    assert!(w.read("peace.ini").contains("Audacity Version=1"));
+}
+
+/// The window reacts to a second start with a configuration.
+#[test]
+fn a_second_start() {
+    let w = Window::open("second");
+    let data: Vec<u16> = [0].into_iter().chain("Vocal".encode_utf16()).collect();
+    let ask = |number: usize| {
+        let copy = windows::Win32::System::DataExchange::COPYDATASTRUCT { dwData: number, cbData: data.len() as u32 * 2, lpData: data.as_ptr() as _ };
+        win::send(w.h, WM_COPYDATA, 0, &copy as *const _ as isize)
+    };
+    assert_eq!((ask(7), w.app(|a| a.state.title())), (0, "Rock".into()));
+    assert_eq!((ask(0x5045_4143), w.app(|a| a.state.title())), (1, "Vocal".into()));
 }

@@ -47,6 +47,9 @@ impl<'a> Form<'a> {
     pub fn button(&mut self, id: u16, x: i32, y: i32, text: &str) {
         self.items.push((id, win::BUTTON, BUTTON, text.into(), (x, y, 88, 25)));
     }
+    pub fn wide_button(&mut self, id: u16, x: i32, y: i32, w: i32, text: &str) {
+        self.items.push((id, win::BUTTON, BUTTON, text.into(), (x, y, w, 25)));
+    }
     pub fn check(&mut self, id: u16, x: i32, y: i32, text: &str) {
         let w = self.fonts.width(text, Font::Normal) + 24;
         self.items.push((id, win::BUTTON, CHECK, text.into(), (x, y, w, 18)));
@@ -76,7 +79,7 @@ impl<'a> Form<'a> {
             let ex = if *style == EDIT || *style == LINES { 0x200 } else { 0 };
             win::control(h, *id, *class, text, *area, *style, ex, self.fonts.get(Font::Normal));
         }
-        if let Some(first) = self.items.iter().find(|i| i.2 == EDIT) {
+        if let Some(first) = self.items.iter().find(|i| i.2 == EDIT || i.1 == win::BUTTON) {
             let edit = item(h, first.0);
             win::send(edit, windows::Win32::UI::Controls::EM_SETSEL, 0, -1);
             // SAFETY: plain window call.

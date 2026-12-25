@@ -2,6 +2,7 @@
 pub mod apo;
 pub mod dsp;
 pub mod edit;
+pub mod export;
 pub mod import;
 pub mod ini;
 pub mod model;

@@ -16,6 +16,7 @@ const COPY_TEXTS: std::ops::RangeInclusive<u16> = 170..=173;
 pub struct Texts {
     texts: HashMap<u16, &'static str>,
     russian: bool,
+    language: &'static str,
 }
 
 impl Texts {
@@ -25,6 +26,7 @@ impl Texts {
         let name = if name.eq_ignore_ascii_case("Russian") { "Russian UTF8" } else { name };
         let mut texts: HashMap<u16, &'static str> = HashMap::new();
         let mut english = Vec::new();
+        let language = LANGUAGES.iter().map(|l| l.0).find(|l| l.eq_ignore_ascii_case(name)).unwrap_or(LANGUAGES[0].0);
         let chosen = LANGUAGES.iter().filter(|l| l.0.eq_ignore_ascii_case(name) && l.0 != LANGUAGES[0].0);
         for (_, file) in LANGUAGES[..1].iter().chain(chosen) {
             for line in file.lines() {
@@ -39,8 +41,11 @@ impl Texts {
         // numbers. The current text is an example with an equals sign.
         if !texts[COPY_TEXTS.end()].contains('=') { texts.extend(english); }
         if russian { texts.extend([(170, "Выбрать динамик или динамики"), (171, "Команда Copy")]); }
-        Texts { texts, russian }
+        Texts { texts, russian, language }
     }
+
+    /// The name of the translation file.
+    pub fn language(&self) -> &'static str { self.language }
 
     pub fn get(&self, id: u16) -> &'static str {
         self.texts.get(&id).copied().unwrap_or("")

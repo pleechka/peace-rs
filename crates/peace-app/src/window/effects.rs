@@ -133,11 +133,12 @@ impl App {
     }
 
     /// Shows a window that is open already, or makes a new one.
-    pub(super) fn open_panel(&mut self, kind: Kind, title: &str, size: (i32, i32), resizable: bool, build: impl FnOnce(&App, &Panel)) {
+    pub(super) fn open_panel(&mut self, kind: Kind, title: &str, size: (i32, i32), build: impl FnOnce(&App, &Panel)) {
         if self.panel(kind).is_none() {
             let place = |axis| self.state.settings.number("General", &format!("Window {} {axis} Position", kind.name()), -1.0) as i32;
-            let at = (place("X"), place("Y"));
-            let p = Panel::new(self.hwnd, self.fonts.clone(), crate::panel::Setup { kind, title, size, at: (at != (-1, -1)).then_some(at), resizable, icon: self.icon.0 });
+            let stored = (place("X"), place("Y"));
+            let at = if kind.name().is_empty() { let p = win::cursor(); Some((p.x + 5, p.y - 5)) } else { (stored != (-1, -1)).then_some(stored) };
+            let p = Panel::new(self.hwnd, self.fonts.clone(), crate::panel::Setup { kind, title, size, at, icon: self.icon.0 });
             build(self, &p);
             self.panels.push(p);
         }
@@ -148,9 +149,10 @@ impl App {
         let Some(i) = self.panels.iter().position(|p| p.kind == kind) else { return };
         let p = self.panels.remove(i);
         let r = win::window_rect(p.hwnd);
-        if r.left > -32000 && self.answers.is_none() {
+        if r.left > -32000 && self.answers.is_none() && !kind.name().is_empty() {
             for (axis, v) in [("X", r.left), ("Y", r.top)] { self.state.remember("General", &format!("Window {} {axis} Position", kind.name()), &v.to_string()); }
         }
+        if kind == Kind::Commands { self.commands_closed(); }
         if kind == Kind::Effects { for k in [Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings] { self.close_panel(k); } }
         drop(p);
     }
@@ -158,6 +160,8 @@ impl App {
     pub(super) fn panel_event(&mut self, e: Event) {
         match e.kind {
             Kind::Effects | Kind::Surround | Kind::Upmix | Kind::Routing | Kind::EffectSettings => self.effects_event(e),
+            Kind::Commands => self.commands_event(e),
+            Kind::Predefined | Kind::Shortcut | Kind::Export => self.extras_event(e),
         }
     }
 
@@ -171,7 +175,7 @@ impl App {
     }
 
     pub fn open_effects(&mut self) {
-        self.open_panel(Kind::Effects, self.texts.get(4100), (850, 480), false, |a, p| {
+        self.open_panel(Kind::Effects, self.texts.get(4100), (850, 480), |a, p| {
             let t = |n| a.texts.get(n);
             let l = &a.state.limits;
             let k = |id, at, kind, default, title, ends: (u16, u16), text: u16| {
@@ -270,7 +274,7 @@ impl App {
     fn open_routing(&mut self) {
         const W: i32 = 45;
         const STEP: i32 = 25;
-        self.open_panel(Kind::Routing, self.texts.get(4530), (9 * 50 + 10, 20 + 9 * STEP + 10 + 25), false, |a, p| {
+        self.open_panel(Kind::Routing, self.texts.get(4530), (9 * 50 + 10, 20 + 9 * STEP + 10 + 25), |a, p| {
             let t = |n| a.texts.get(n);
             for (row, name) in CHANNELS.iter().enumerate() {
                 let i = row as i32;
@@ -290,7 +294,7 @@ impl App {
     }
 
     fn open_surround(&mut self) {
-        self.open_panel(Kind::Surround, self.texts.get(4800), (800, 415), false, |a, p| {
+        self.open_panel(Kind::Surround, self.texts.get(4800), (800, 415), |a, p| {
             let t = |n| a.texts.get(n);
             p.label(0, 10, 8, 0, t(4803));
             let y = 50;
@@ -329,7 +333,7 @@ impl App {
     }
 
     fn open_upmix(&mut self) {
-        self.open_panel(Kind::Upmix, self.texts.get(4900), (470, 190), false, |a, p| {
+        self.open_panel(Kind::Upmix, self.texts.get(4900), (470, 190), |a, p| {
             let t = |n| a.texts.get(n);
             p.knob(FILL_ON, (55, 40), GREEN, 0.0, t(4903), t(4904), (t(4104), t(4105)), "", false);
             p.label(FILL_TYPE_LABEL, 165, 23, 0, t(4911));
@@ -345,7 +349,7 @@ impl App {
     }
 
     fn open_effect_settings(&mut self) {
-        self.open_panel(Kind::EffectSettings, self.texts.get(4960), (300, 100), false, |a, p| {
+        self.open_panel(Kind::EffectSettings, self.texts.get(4960), (300, 100), |a, p| {
             let t = |n| a.texts.get(n);
             for (id, y, text, v) in [(BASS_START, 10, 4963, a.state.limits.bass_freq), (TREBLE_START, 35, 4965, a.state.limits.treble_freq)] {
                 p.label(0, 10, y + 4, 185, t(text));

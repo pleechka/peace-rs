@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(unsafe_op_in_unsafe_fn)]
 mod audio;
+mod editor;
 mod form;
 mod graph;
 mod knob;
@@ -12,6 +13,8 @@ mod measure;
 mod meter;
 mod panel;
 mod picture;
+mod shortcut;
+mod start;
 mod state;
 mod store;
 #[cfg(test)]
@@ -30,9 +33,11 @@ const FPS: f32 = 60.0;
 /// `--fps <n>` changes how often the level bars may move.
 /// `--demo` moves the level bars without sound.
 /// `--measure <seconds> <file>` writes how smoothly the window ran and exits.
+/// Everything else is read like Peace does: `"Configuration" "start" "hide"`.
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    let mut options = window::Options { dir: None, fps: FPS, demo: false, measure: None, language: None };
+    let mut options = window::Options { dir: None, fps: FPS, demo: false, measure: None, language: None, preset: None, hidden: false };
+    let mut others = Vec::new();
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("--config-dir") => options.dir = args.next().map(PathBuf::from),
@@ -43,9 +48,8 @@ fn main() {
                 let seconds = args.next().and_then(|s| s.to_str()?.parse().ok()).unwrap_or(20);
                 options.measure = args.next().map(|f| (Duration::from_secs(seconds), f.into()));
             }
-            _ => {}
+            _ => others.push(a.to_string_lossy().into_owned()),
         }
     }
-    if options.dir.is_none() && window::show_running() { return; }
-    window::run(options);
+    if start::Request::new(&others).act(&mut options) { window::run(options); }
 }
