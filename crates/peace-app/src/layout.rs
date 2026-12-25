@@ -7,7 +7,7 @@ use peace_core::ini::Ini;
 pub enum Class { Static, Edit, Button, Slider, List, Combo, UpDown, Level }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Font { Normal, Small, Link }
+pub enum Font { Normal, Small, Link, Tiny }
 
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -41,7 +41,7 @@ pub mod id {
         DEVICES CONFIGURATOR EFFECTS EFFECTS_ON COMMANDS COMMANDS_ON GRAPH TEST MORE LESS BAND_LEFT BAND_RIGHT PREDEFINED PRESETS
         METER NO_PEAK PEAK ANTICLIP ANTICLIP_LABEL VOLUME_METER MAIN_SPEAKER MAIN_MUTED VOLUME VOLUME_LABEL MUTED_LABEL TASKBAR TASKBAR_LABEL
         SAVE HOTKEY RENAME DELETE SHORTCUT EXPORT AUTOMATION MIDI DONATE PAYPAL SETTINGS HELP TRAY DONE WIDE_LIST SMALL
-        LABEL METER_LABEL
+        LABEL METER_LABEL BALANCE BALANCE_SLIDER BASS BASS_SLIDER TREBLE TREBLE_SLIDER
     }
     /// Controls of slider `n` have the numbers `BANDS + 8 * n + part`.
     pub const BANDS: u16 = 1000;
@@ -87,6 +87,8 @@ pub struct Params<'a> {
     pub wide_list: bool,
     /// Only the list and three buttons.
     pub small: bool,
+    /// Balance, bass and treble below the pre amplifying.
+    pub rows: [bool; 3],
     pub sizes: Sizes,
     /// The largest client area that fits on the screen.
     pub screen: (i32, i32),
@@ -105,6 +107,8 @@ pub struct Layout {
 
 pub const BUTTON: (i32, i32) = (88, 25);
 const MINI: (i32, i32) = (44, 18);
+/// Height of the pre amplifying and of the rows below it.
+const ROW: i32 = 28;
 
 struct Builder<'a> {
     items: Vec<Item>,
@@ -160,8 +164,9 @@ pub fn build(p: &Params) -> Layout {
     let space = width - width_with(thumb);
 
     let height_with = |top: i32, line: i32, lines: f64| top + s.slider + (lines * line as f64).round() as i32 + s.list_h + 10;
-    let squeezed = s.list_h <= 145 || height_with(60, 20, 5.5) > p.screen.1;
-    let (top, line, margin) = if squeezed { (48, 17, 1) } else { (60, 20, 10) };
+    let rows = p.rows.iter().filter(|r| **r).count() as i32 * ROW;
+    let squeezed = s.list_h <= 145 || height_with(60 + rows, 20, 5.5) > p.screen.1;
+    let (top, line, margin) = if squeezed { (48 + rows, 17, 1) } else { (60 + rows, 20, 10) };
     let height = height_with(top, line, if squeezed { 4.5 } else { 5.5 });
     b.line = line;
     let frac = |lines: f64| (lines * line as f64) as i32;
@@ -183,6 +188,17 @@ pub fn build(p: &Params) -> Layout {
     b.add(PREAMP_SLIDER, Class::Slider, (preamp_slider, 22, preamp_w, 28), true, 0x0000_0401, 0, Font::Normal, "");
     b.add(LABEL, Class::Static, (preamp_slider - 31, 28, 31, line), true, 0x102, 0, Font::Normal, &format!("-{} dB", p.preamp));
     b.label(LABEL, preamp_slider + preamp_w + 1, 28, 0, &format!("{} dB", p.preamp));
+    let mut y = 25;
+    for (_, field, slider, title, low, high) in [
+        (0, BALANCE, BALANCE_SLIDER, 4180, t(4106), t(4107)), (1, BASS, BASS_SLIDER, 4540, "-20 dB", "20 dB"), (2, TREBLE, TREBLE_SLIDER, 4600, "-20 dB", "20 dB"),
+    ].into_iter().filter(|r| p.rows[r.0]) {
+        y += ROW;
+        b.label(LABEL, left, y + 3, 90, t(title));
+        b.add(field, Class::Edit, (left + 90, y, 50, 20), true, 0x0001_0080, 0x200, Font::Normal, "");
+        b.add(slider, Class::Slider, (preamp_slider, y - 3, preamp_w, ROW), true, 0x0000_0401, 0, Font::Normal, "");
+        b.add(LABEL, Class::Static, (preamp_slider - 31, y + 3, 31, line), true, 0x102, 0, Font::Normal, low);
+        b.label(LABEL, preamp_slider + preamp_w + 1, y + 3, 0, high);
+    }
     let below = top + 20 + s.slider;
     for (y, text) in [
         (top + 3, t(33).to_string()), (top + 25, format!("{} {} dB", t(36), p.gain)), (top + 13 + s.slider / 2, format!("{} 0 dB", t(36))),
@@ -337,7 +353,7 @@ mod tests {
     fn layout(bands: usize, screen: (i32, i32), wide_list: bool, small: bool) -> Layout {
         let texts = Texts::new("English");
         build(&Params {
-            bands, wide_list, small, sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
+            bands, wide_list, small, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
             texts: &texts, width_of: &|s, _| s.chars().count() as i32 * 6 + 5,
         })
     }

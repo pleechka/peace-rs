@@ -100,6 +100,12 @@ impl State {
         !self.blocked
     }
 
+    /// Changes a setting here and in Peace's file.
+    pub fn remember(&mut self, section: &str, key: &str, value: &str) {
+        self.settings.set(section, key, value);
+        if self.allowed() { self.store.set_in(section, key, value); }
+    }
+
     /// Remembers the state for the next start.
     pub fn save_current(&mut self) {
         self.unsaved = false;
@@ -209,8 +215,13 @@ impl State {
         !s.bands[band].disabled && (s.graphic_eq || s.bands[band].filter.spec().1)
     }
 
+    /// An untouched configuration.
+    pub fn defaults(&self) -> Config {
+        preset::read("", &self.limits)
+    }
+
     pub fn has_effects(&self) -> bool {
-        let empty = preset::read("", &self.limits);
+        let empty = self.defaults();
         let c = &self.config;
         c.effects != empty.effects || c.surround.on != 0.0 || c.upmix.on != 0.0 || c.midside.mid[1] != c.midside.side[1]
     }

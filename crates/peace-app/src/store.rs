@@ -31,9 +31,13 @@ impl Store {
 
     /// Changes one key and leaves the rest of Peace's settings alone.
     pub fn set(&self, key: &str, value: &str) {
+        self.set_in("General", key, value);
+    }
+
+    pub fn set_in(&self, section: &str, key: &str, value: &str) {
         let file = HSTRING::from(self.dir.join("peace.ini").as_os_str());
         // SAFETY: all strings outlive the call.
-        unsafe { let _ = WritePrivateProfileStringW(w!("General"), &HSTRING::from(key), &HSTRING::from(value), &file); }
+        unsafe { let _ = WritePrivateProfileStringW(&HSTRING::from(section), &HSTRING::from(key), &HSTRING::from(value), &file); }
     }
 
     pub fn path(&self, preset: &str) -> PathBuf {

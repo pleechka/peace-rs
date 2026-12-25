@@ -1,6 +1,6 @@
 //! Opens real windows on a temporary folder and uses them through the same
 //! messages that Windows sends.
-use crate::{layout::id::{self, band, BANDS}, level, store::LAST, win, window::{self, with, App, Options}};
+use crate::{layout::id::{self, band, BANDS}, level, panel::Kind, store::LAST, win, window::{self, with, App, Options}};
 use peace_core::{apo, ini, model::{Filter, MAX_BANDS, MIN_BANDS}, num, preset::{self, Limits}};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::{RwLock, RwLockReadGuard}, time::{Duration, Instant}};
 use windows::Win32::{
@@ -91,6 +91,35 @@ impl Window {
         let h = self.item(id);
         win::send(h, TBM_SETPOS, 1, position as isize);
         win::send(self.h, WM_VSCROLL, code as usize, h.0 as isize);
+    }
+
+    /// Delivers what the other windows posted.
+    fn pump(&self) {
+        let mut m = MSG::default();
+        // SAFETY: the plain message loop of this thread.
+        unsafe { while PeekMessageW(&mut m, None, WM_APP, WM_APP + 100, PM_REMOVE).as_bool() { DispatchMessageW(&m); } }
+    }
+
+    /// A control in another window.
+    fn part(&self, kind: Kind, id: u16) -> HWND {
+        let h = self.app(|a| a.panels.iter().find(|p| p.kind == kind).unwrap_or_else(|| panic!("{kind:?} is closed")).item(id));
+        assert!(!h.is_invalid(), "no control {id} in {kind:?}");
+        h
+    }
+
+    fn press(&self, kind: Kind, id: u16) {
+        win::send(self.part(kind, id), BM_CLICK, 0, 0);
+        self.pump();
+    }
+
+    /// Turns a knob by hand.
+    fn turn(&self, kind: Kind, id: u16, up: i32) {
+        let h = self.part(kind, id);
+        let at = |y: i32| ((y as i16 as u16 as isize) << 16) | 5;
+        win::send(h, WM_LBUTTONDOWN, 1, at(10));
+        win::send(h, WM_MOUSEMOVE, 1, at(10 - up));
+        win::send(h, WM_LBUTTONUP, 0, at(10 - up));
+        self.pump();
     }
 
     fn choose(&self, preset: &str) {
@@ -554,4 +583,115 @@ fn the_window_is_the_one_of_peace() {
         }
     }
     assert!(missing.is_empty() && ours.is_empty(), "missing: {missing:#?}\nadditional: {ours:#?}");
+}
+
+/// Every knob and switch reaches the configuration and comes back from its file.
+#[test]
+fn effects() {
+    use crate::window::effects::effect_id::*;
+    let w = Window::open("effects");
+    // What a configuration does after it was stored and read again.
+    let stored = |w: &Window| preset::read(&preset::write(&w.app(|a| a.state.config.clone())), &Limits::default());
+    let written = |w: &Window| apo::build(&stored(w), "", false);
+    let plain = written(&w);
+    w.click(id::EFFECTS);
+    w.pump();
+    assert_eq!(written(&w), plain, "opening the window changed something");
+    // Knobs that need another one come after it.
+    for knob in WHEN..=STAGE {
+        let before = written(&w);
+        w.turn(Kind::Effects, knob, if knob == DAMPEN_LEFT || knob == DAMPEN_RIGHT || knob == CROSSFEED { -30 } else { 30 });
+        // These three only matter together with another setting, or only in the file.
+        if ![WHEN, SPATIAL_SETUP, STAGE].contains(&knob) { assert_ne!(written(&w), before, "knob {knob} does nothing"); }
+    }
+    let all = w.app(|a| a.state.config.effects.clone());
+    assert_eq!((all.stereo_balance, all.stereo_amplifying, all.crossfeed, all.bass_gain, all.echo_count, all.stereo_shift), (0.3, 1.3, 0.85, 3.0, 3.0, 0.016));
+    assert_eq!((all.upmix, all.downmix_51, all.downmix_71, all.reverse), (2.0, 1.0, 0.0, 1.0));
+    assert_eq!(stored(&w).effects, all);
+    assert!(!w.item(id::EFFECTS_ON).is_invalid());
+    // Off and on again with Ctrl.
+    let bass = w.part(Kind::Effects, BASS);
+    for expected in [0.0, 3.0] {
+        win::send(bass, WM_LBUTTONDOWN, 9, 0);
+        win::send(bass, WM_LBUTTONUP, 8, 0);
+        w.pump();
+        assert_eq!(w.app(|a| a.state.config.effects.bass_gain), expected);
+        let enabled = win::style(w.part(Kind::Effects, BASS_FREQ)) & WS_DISABLED.0 == 0;
+        assert_eq!(enabled, expected != 0.0);
+    }
+    // The table of channels.
+    let cell = |row: u16, column: u16| win::send(win::parent(bass), WM_COMMAND, (TABLE + row * 8 + column) as usize, 0);
+    cell(0, 0);
+    cell(0, 1);
+    win::send(win::parent(bass), WM_COMMAND, MUTE as usize + 2, 0);
+    w.pump();
+    assert_eq!(w.app(|a| (a.state.config.effects.routing.clone(), a.state.config.effects.muting.clone())), ("L=0.500*L+0.500*R".into(), "C".into()));
+    w.press(Kind::Effects, DETAILS);
+    assert_eq!(win::text(w.part(Kind::Routing, TABLE + 1)), "0.500");
+    win::set_text(w.part(Kind::Routing, TABLE + 1), "-6 dB");
+    w.press(Kind::Routing, SAVE);
+    assert_eq!(w.app(|a| a.state.config.effects.routing.clone()), "L=0.500*L+-6.0dB*R");
+    assert!(w.app(|a| !a.panels.iter().any(|p| p.kind == Kind::Routing)));
+    w.press(Kind::Effects, CLEAR);
+    w.press(Kind::Effects, RESET);
+    assert_eq!(written(&w), plain, "reset leaves something behind");
+    // The X closes the window, and what it opened.
+    w.press(Kind::Effects, SURROUND);
+    win::send(win::parent(bass), WM_CLOSE, 0, 0);
+    w.pump();
+    assert!(w.app(|a| a.panels.is_empty()));
+}
+
+#[test]
+fn surround_and_upmix() {
+    use crate::window::effects::effect_id::*;
+    let w = Window::open("surround");
+    w.click(id::EFFECTS);
+    w.press(Kind::Effects, SURROUND);
+    w.press(Kind::Effects, FILL);
+    let defaults = w.app(|a| a.state.config.surround.clone());
+    assert_eq!((defaults.side_delay, defaults.rear_delay), ([11.0, 10.0, 9.0, 11.0, 12.0, 10.0, 9.0, 8.0], [15.0, 14.0, 15.0, 16.0, 17.0, 18.0, 17.0, 16.0]));
+    for knob in SURROUND_ON..=REAR_WIDTH { w.turn(Kind::Surround, knob, 10); }
+    let s = w.app(|a| a.state.config.surround.clone());
+    assert_eq!((s.on, s.way, s.front_delay, s.sub_delay, s.bass_freq, s.width), (1.0, 0.0, 10.0, 9.0, 450.0, [0.1, 0.5, 0.7]));
+    let slider = w.part(Kind::Surround, DELAYS + 9);
+    win::send(slider, TBM_SETPOS, 1, 200 - 125);
+    win::send(win::parent(slider), WM_VSCROLL, SB_THUMBTRACK.0 as usize, slider.0 as isize);
+    w.pump();
+    assert_eq!((w.app(|a| a.state.config.surround.side_delay[1]), win::text(w.part(Kind::Surround, DELAY_FIELDS + 9))), (12.5, "12.5".into()));
+    w.press(Kind::Surround, RESET);
+    assert_eq!(w.app(|a| a.state.config.surround.clone()), peace_core::model::Surround { on: 1.0, ..defaults });
+
+    w.turn(Kind::Upmix, FILL_ON, 0);
+    let list = w.part(Kind::Upmix, FILL_TYPE);
+    win::send(list, CB_SETCURSEL, 2, 0);
+    win::send(win::parent(list), WM_COMMAND, FILL_TYPE as usize | (CBN_SELCHANGE as usize) << 16, list.0 as isize);
+    w.pump();
+    for knob in FILL_WAY..=LEFT_RIGHT { w.turn(Kind::Upmix, knob, -10); }
+    let u = w.app(|a| a.state.config.upmix.clone());
+    assert_eq!((u.on, u.way, u.speakers, u.bass_redirect, u.front_rear, u.left_right), (1.0, 1.0, 1.0, 0.9, -1.0, -1.0));
+    // Another configuration shows its own effects.
+    w.answer(&["no"]);
+    w.choose("Vocal");
+    assert_eq!(win::text(w.part(Kind::Surround, DELAY_FIELDS + 9)), "10");
+}
+
+#[test]
+fn effects_in_the_main_window() {
+    use crate::window::effects::effect_id::*;
+    let mut w = Window::open("rows");
+    let height = win::client(w.h).bottom;
+    w.click(id::EFFECTS);
+    for row in [BALANCE_ROW, BASS_ROW, TREBLE_ROW] { w.press(Kind::Effects, row); }
+    assert_eq!(win::client(w.h).bottom, height + 3 * 28);
+    w.enter(id::BALANCE, "0.5");
+    w.enter(id::BASS, "99");
+    w.slide(id::TREBLE_SLIDER, -350, SB_THUMBTRACK.0 as u32);
+    let e = w.app(|a| a.state.config.effects.clone());
+    assert_eq!((e.stereo_balance, e.bass_gain, e.treble_gain), (0.25, 20.0, -3.5));
+    assert_eq!((w.text(id::BASS), w.text(id::TREBLE)), ("20".into(), "-3.5".into()));
+    w.check("rows");
+    w.close();
+    w.start("English");
+    assert_eq!((w.text(id::BALANCE), win::client(w.h).bottom), ("0.5".into(), height + 3 * 28));
 }

@@ -1,0 +1,301 @@
+//! Windows beside the main window: effects, commands, settings and so on.
+//! They only hold controls; whatever happens in them is posted to the main window.
+use crate::{knob::{self, Kind as Knob}, layout::Font, win::{self, Fonts}};
+use std::rc::Rc;
+use windows::{
+    core::{w, HSTRING, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+
+pub const CLASS: PCWSTR = w!("PeaceRsPanel");
+/// To the main window: `Event` packed into both values.
+pub const EVENT: u32 = WM_APP + 20;
+/// To the main window: the panel of this kind wants to close.
+pub const CLOSED: u32 = WM_APP + 21;
+
+/// Codes for events that are no plain notification of a control.
+pub const KNOB: u16 = 0xFF01;
+pub const SCROLL: u16 = 0xFF02;
+pub const RESIZED: u16 = 0xFF03;
+pub const NOTIFY: u16 = 0xFF04;
+
+/// Texts with these numbers look and act like links.
+pub const LINKS: std::ops::Range<u16> = 90..100;
+/// Added to the number of a knob: its title, its two ends and its value.
+const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings }
+
+impl Kind {
+    const ALL: [Kind; 5] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings];
+    pub fn from(n: usize) -> Option<Kind> {
+        Self::ALL.into_iter().find(|k| *k as usize == n)
+    }
+    /// The name Peace stores the place of the window under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Event { pub kind: Kind, pub id: u16, pub code: u16, pub value: isize }
+
+impl Event {
+    pub fn unpack(w: usize, l: isize) -> Option<Event> {
+        Some(Event { kind: Kind::from(w >> 32)?, id: w as u16, code: (w >> 16) as u16, value: l })
+    }
+}
+
+pub struct Panel {
+    pub kind: Kind,
+    pub hwnd: HWND,
+    tips: HWND,
+    fonts: Rc<Fonts>,
+}
+
+pub struct Setup<'a> {
+    pub kind: Kind,
+    pub title: &'a str,
+    pub size: (i32, i32),
+    /// Where the window was the last time; in the middle otherwise.
+    pub at: Option<(i32, i32)>,
+    pub resizable: bool,
+    pub icon: HICON,
+}
+
+type Area = (i32, i32, i32, i32);
+
+#[allow(clippy::too_many_arguments)]
+impl Panel {
+    pub fn new(owner: HWND, fonts: Rc<Fonts>, s: Setup) -> Panel {
+        win::register(CLASS, Some(procedure), s.icon);
+        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if s.resizable { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) };
+        let (_, _, fw, fh) = win::frame(style, WINDOW_EX_STYLE(0));
+        let (w, h) = (s.size.0 + fw, s.size.1 + fh);
+        let around = win::window_rect(owner);
+        let middle = POINT { x: (around.left + around.right) / 2, y: (around.top + around.bottom) / 2 };
+        let at = s.at.map_or(POINT { x: middle.x - w / 2, y: middle.y - h / 2 }, |(x, y)| POINT { x, y });
+        let work = win::work_area(if s.at.is_some() { at } else { middle });
+        let (x, y) = (at.x.min(work.right - w).max(work.left), at.y.min(work.bottom - h).max(work.top));
+        // SAFETY: plain window calls; the windows are destroyed in `drop`.
+        unsafe {
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &HSTRING::from(s.title), style, x, y, w, h, Some(owner), None, Some(win::instance()), None).unwrap_or_default();
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, s.kind as isize);
+            let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(hwnd), None, Some(win::instance()), None).unwrap_or_default();
+            win::send(tips, TTM_SETMAXTIPWIDTH, 0, 1000);
+            Panel { kind: s.kind, hwnd, tips, fonts }
+        }
+    }
+
+    pub fn show(&self) {
+        // SAFETY: plain window calls.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+    }
+
+    // ------------------------------------------------------------ building
+
+    pub fn add(&self, id: u16, class: PCWSTR, area: Area, style: u32, ex: u32, font: Font, text: &str, tip: &str) -> HWND {
+        let h = win::control(self.hwnd, id, class, text, area, 0x5000_0000 | style, ex, self.fonts.get(font));
+        if !tip.is_empty() { self.tip(h, tip); }
+        h
+    }
+    /// A width of 0 fits the text.
+    pub fn label(&self, id: u16, x: i32, y: i32, w: i32, text: &str) -> HWND {
+        self.add(id, win::STATIC, (x, y, if w == 0 { self.width(text) } else { w }, 20), 0x100, 0, Font::Normal, text, "")
+    }
+    pub fn link(&self, id: u16, x: i32, y: i32, text: &str, tip: &str) {
+        self.add(id, win::STATIC, (x, y, self.fonts.width(text, Font::Link) + 12, 16), 0x100, 0, Font::Link, text, tip);
+    }
+    pub fn edit(&self, id: u16, x: i32, y: i32, w: i32, text: &str, tip: &str) -> HWND {
+        self.add(id, win::EDIT, (x, y, w, 20), 0x0001_0080, 0x200, Font::Normal, text, tip)
+    }
+    pub fn button(&self, id: u16, x: i32, y: i32, w: i32, text: &str, tip: &str) -> HWND {
+        self.add(id, win::BUTTON, (x, y, w, 25), 0x0001_0000, 0, Font::Normal, text, tip)
+    }
+    pub fn check(&self, id: u16, x: i32, y: i32, text: &str, tip: &str, on: bool) -> HWND {
+        let h = self.add(id, win::BUTTON, (x, y, self.width(text) + 16, 18), 0x0001_0003, 0, Font::Normal, text, tip);
+        win::send(h, BM_SETCHECK, on as usize, 0);
+        h
+    }
+    pub fn combo(&self, id: u16, x: i32, y: i32, w: i32, lines: &[&str], chosen: usize, tip: &str) -> HWND {
+        let h = self.add(id, w!("ComboBox"), (x, y, w, 300), 0x0021_0003, 0, Font::Normal, "", tip);
+        for l in lines { win::send_text(h, CB_ADDSTRING, 0, l); }
+        win::send(h, CB_SETCURSEL, chosen, 0);
+        h
+    }
+    /// A slider whose lowest value is at the right or at the bottom.
+    pub fn slider(&self, id: u16, area: Area, style: u32, (low, high): (i32, i32), (tick, thumb, page): (i32, i32, i32)) -> HWND {
+        let h = self.add(id, TRACKBAR_CLASSW, area, 0x0001_0000 | style, 0x20, Font::Normal, "", "");
+        win::send(h, TBM_SETRANGEMIN, 0, low as isize);
+        win::send(h, TBM_SETRANGEMAX, 0, high as isize);
+        win::send(h, TBM_SETTICFREQ, tick as usize, 0);
+        win::send(h, TBM_SETTHUMBLENGTH, thumb as usize, 0);
+        win::send(h, TBM_SETPAGESIZE, 0, page as isize);
+        h
+    }
+
+    /// A knob or switch with its texts, placed like in Peace's knob library.
+    pub fn knob(&self, id: u16, (x, y): (i32, i32), kind: Knob, default: f64, title: &str, hint: &str, (left, right): (&str, &str), text: &'static str, wide: bool) {
+        const SIZE: f64 = 8.5;
+        const GAP: f64 = 6.0;
+        const RIGHT: u32 = 2;
+        const CENTER: u32 = 1;
+        let (fx, fy) = (x as f64, y as f64);
+        let small = |part: usize, x: f64, y: f64, w: i32, align: u32, text: &str| {
+            // No wider than the text, or it would cover the texts of the next knob.
+            let fit = if part == 3 { w } else { self.fonts.width(text, Font::Small) + 2 };
+            let (x, w) = (if align == RIGHT { x + (w - fit) as f64 } else { x }, fit);
+            self.add(id + PARTS[part], win::STATIC, (x as i32, y as i32, w, 13), 0x100 | align, 0, Font::Small, text, "")
+        };
+        let label = match kind {
+            Knob::Switch { .. } => {
+                let (w, h) = (knob::SWITCH.0 as f64, knob::SWITCH.1 as f64);
+                self.add(id + PARTS[0], win::STATIC, ((fx + w / 2.0 - 60.0) as i32, (fy - GAP - 1.2 * SIZE) as i32, 120, 17), 0x101, 0, Font::Normal, title, "");
+                let at = fy + h / 2.0 - 0.8 * SIZE;
+                if !left.is_empty() { small(1, fx - GAP - 50.0 + 3.0, at, 50, RIGHT, left); }
+                if !right.is_empty() { small(2, fx + w + GAP, at, 50, 0, right); }
+                if text.is_empty() { HWND::default() } else { small(3, fx + w / 2.0 - 60.0, fy + h + GAP - 0.2 * SIZE, 120, CENTER, text) }
+            }
+            Knob::Dial { angle, .. } => {
+                let half = knob::DIAL as f64 / 2.0;
+                self.add(id + PARTS[0], win::STATIC, ((fx + half - 67.0) as i32, (fy - GAP - 1.2 * SIZE) as i32, 134, 17), 0x101, 0, Font::Normal, title, "");
+                let (sin, cos) = (angle as f64 - 90.0).to_radians().sin_cos();
+                let at = fy + half - SIZE * (210.0 - angle as f64) / 180.0 + (half + GAP) * sin;
+                if !left.is_empty() { small(1, -2.0 + fx + SIZE / 3.0 - 70.0 + half - (half + GAP) * cos, at, 70, RIGHT, left); }
+                if !right.is_empty() { small(2, 3.0 + fx + half - SIZE / 3.0 + (half + GAP) * cos, at, 70, 0, right); }
+                let w = if wide { 134 } else { 70 };
+                small(3, 1.0 + fx + half - w as f64 / 2.0, fy + 2.0 * half + GAP - 0.2 * SIZE, w, CENTER, "")
+            }
+        };
+        let text = if matches!(kind, Knob::Switch { .. }) { "" } else { text };
+        knob::create(self.hwnd, id, (x, y), knob::Setup { kind, default, hint: hint.into(), text, label, tips: self.tips });
+    }
+
+    pub fn width(&self, text: &str) -> i32 {
+        text.lines().map(|l| self.fonts.width(l, Font::Normal)).max().unwrap_or(0) + 8
+    }
+
+    fn tool(&self, control: HWND, text: &HSTRING) -> TTTOOLINFOW {
+        TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_IDISHWND | TTF_SUBCLASS, hwnd: self.hwnd, uId: control.0 as usize, lpszText: PWSTR(text.as_ptr() as _), ..Default::default() }
+    }
+    fn tip(&self, control: HWND, text: &str) {
+        let text = HSTRING::from(text);
+        win::send(self.tips, TTM_ADDTOOLW, 0, &self.tool(control, &text) as *const _ as isize);
+    }
+    /// Changes the hint of a control that has one.
+    pub fn retip(&self, id: u16, text: &str) {
+        let text = HSTRING::from(text);
+        win::send(self.tips, TTM_UPDATETIPTEXTW, 0, &self.tool(self.item(id), &text) as *const _ as isize);
+    }
+
+    // ------------------------------------------------------------ using
+
+    pub fn item(&self, id: u16) -> HWND {
+        // SAFETY: plain window call.
+        unsafe { GetDlgItem(Some(self.hwnd), id as i32).unwrap_or_default() }
+    }
+    pub fn text(&self, id: u16) -> String { win::text(self.item(id)) }
+    pub fn set(&self, id: u16, text: &str) { win::set_text(self.item(id), text); }
+    pub fn checked(&self, id: u16) -> bool { win::send(self.item(id), BM_GETCHECK, 0, 0) == BST_CHECKED.0 as isize }
+    pub fn chosen(&self, id: u16) -> usize { win::send(self.item(id), CB_GETCURSEL, 0, 0).max(0) as usize }
+    pub fn choose(&self, id: u16, i: usize) { win::send(self.item(id), CB_SETCURSEL, i, 0); }
+    pub fn enable(&self, id: u16, on: bool) {
+        win::enable(self.item(id), on);
+        for part in PARTS {
+            if let Some(id) = id.checked_add(part) {
+                let h = self.item(id);
+                if !h.is_invalid() { win::enable(h, on); }
+            }
+        }
+    }
+    pub fn position(&self, id: u16) -> i32 { win::send(self.item(id), WM_USER, 0, 0) as i32 }
+    pub fn slide(&self, id: u16, position: i32) {
+        if self.position(id) != position { win::send(self.item(id), TBM_SETPOS, 1, position as isize); }
+    }
+    pub fn turn(&self, id: u16, value: f64) { knob::set(self.item(id), value); }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        // SAFETY: created in `new`.
+        unsafe { let _ = DestroyWindow(self.hwnd); }
+    }
+}
+
+/// The enabled knob around a point: Peace takes twice the size of a knob.
+fn knob_near(h: HWND, x: i32, y: i32) -> Option<HWND> {
+    let mut found = None;
+    let mut next = None;
+    // SAFETY: walks through the children of an own window.
+    unsafe {
+        while let Ok(c) = FindWindowExW(Some(h), next, knob::CLASS, None) {
+            let mut r = win::window_rect(c);
+            let mut corner = POINT { x: r.left, y: r.top };
+            let _ = ScreenToClient(h, &mut corner);
+            let (w, height) = (r.right - r.left, r.bottom - r.top);
+            r = RECT { left: corner.x - w / 2, top: corner.y - height / 2, right: corner.x + w + w / 2, bottom: corner.y + height + height / 2 };
+            if win::style(c) & WS_DISABLED.0 == 0 && (r.left..=r.right).contains(&x) && (r.top..=r.bottom).contains(&y) { found = found.or(Some(c)); }
+            next = Some(c);
+        }
+    }
+    found
+}
+
+unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
+    let kind = GetWindowLongPtrW(h, GWLP_USERDATA) as usize;
+    let tell = |id: u16, code: u16, value: isize| if kind != 0 { win::post(owner, EVENT, kind << 32 | (code as usize) << 16 | id as usize, value) };
+    match msg {
+        WM_COMMAND => {
+            let (id, code) = (w.0 as u16, (w.0 >> 16) as u16);
+            match id {
+                2 => win::post(h, WM_CLOSE, 0, 0),
+                // Enter takes over what was typed.
+                1 => tell(GetDlgCtrlID(GetFocus()) as u16, EN_KILLFOCUS as u16, 0),
+                _ => tell(id, code, l.0),
+            }
+        }
+        WM_HSCROLL | WM_VSCROLL if l.0 != 0 => tell(GetDlgCtrlID(HWND(l.0 as _)) as u16, SCROLL, (w.0 & 0xFFFF) as isize),
+        knob::CHANGED => tell(w.0 as u16, KNOB, l.0),
+        WM_NOTIFY => {
+            let header = &*(l.0 as *const NMHDR);
+            tell(header.idFrom as u16, NOTIFY, header.code as i32 as isize);
+            return DefWindowProcW(h, msg, w, l);
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL => {
+            let mut p = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
+            if msg == WM_MOUSEWHEEL { let _ = ScreenToClient(h, &mut p); }
+            if let Some(knob) = knob_near(h, p.x, p.y) {
+                let mut own = p;
+                let _ = ClientToScreen(h, &mut own);
+                let _ = ScreenToClient(knob, &mut own);
+                win::send(knob, msg, w.0, (own.y as i16 as u16 as isize) << 16 | own.x as i16 as u16 as isize);
+            }
+        }
+        WM_SIZE => { tell(0, RESIZED, l.0); }
+        WM_CLOSE => win::post(owner, CLOSED, kind, 0),
+        WM_CTLCOLORSTATIC if LINKS.contains(&(GetDlgCtrlID(HWND(l.0 as _)) as u16)) => {
+            let dc = HDC(w.0 as _);
+            SetTextColor(dc, COLORREF(0x00FF_915B));
+            SetBkColor(dc, COLORREF(GetSysColor(COLOR_BTNFACE)));
+            return LRESULT(GetSysColorBrush(COLOR_BTNFACE).0 as isize);
+        }
+        WM_SETCURSOR if LINKS.contains(&(GetDlgCtrlID(HWND(w.0 as _)) as u16)) => {
+            SetCursor(LoadCursorW(None, IDC_HAND).ok());
+            return LRESULT(1);
+        }
+        _ => return DefWindowProcW(h, msg, w, l),
+    }
+    LRESULT(0)
+}

@@ -33,6 +33,18 @@ impl Ini {
         keys.iter().find(|(k, _)| same(k, key)).map(|(_, v)| v.as_str())
     }
 
+    pub fn set(&mut self, section: &str, key: &str, value: &str) {
+        let i = self.sections.iter().position(|(n, _)| same(n, section)).unwrap_or_else(|| {
+            self.sections.push((section.into(), Vec::new()));
+            self.sections.len() - 1
+        });
+        let keys = &mut self.sections[i].1;
+        match keys.iter_mut().find(|(k, _)| same(k, key)) {
+            Some((_, v)) => *v = value.into(),
+            None => keys.push((key.into(), value.into())),
+        }
+    }
+
     pub fn string(&self, section: &str, key: &str) -> String {
         self.get(section, key).unwrap_or("").to_string()
     }
@@ -106,6 +118,10 @@ mod tests {
         assert_eq!(i.get("s", "KEY"), Some(" x "));
         assert_eq!(i.get("S", "other"), None);
         assert_eq!(i.number("S", "nope", 7.0), 7.0);
+        let mut i = i;
+        i.set("s", "KEY", "5");
+        i.set("New", "a", "b");
+        assert_eq!((i.get("S", "key"), i.get("new", "A")), (Some("5"), Some("b")));
     }
     #[test]
     fn unicode_round_trip() {

@@ -136,19 +136,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         WM_KEYDOWN if w.0 == 27 => win::post(h, WM_CLOSE, 0, 0),
         WM_GETMINMAXINFO => (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 420, y: 240 },
         WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(h, &mut ps);
-            let r = win::client(h);
-            // Drawn off screen first, so nothing flickers.
-            let memory = CreateCompatibleDC(Some(dc));
-            let bitmap = CreateCompatibleBitmap(dc, r.right.max(1), r.bottom.max(1));
-            let old = SelectObject(memory, bitmap.into());
-            (*graph).draw(memory, r);
-            let _ = BitBlt(dc, 0, 0, r.right, r.bottom, Some(memory), 0, 0, SRCCOPY);
-            SelectObject(memory, old);
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(memory);
-            let _ = EndPaint(h, &ps);
+            win::paint(h, |dc, r| (*graph).draw(dc, r));
             return LRESULT(0);
         }
         _ => {}

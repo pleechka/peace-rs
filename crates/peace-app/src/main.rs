@@ -4,11 +4,13 @@
 mod audio;
 mod form;
 mod graph;
+mod knob;
 mod lang;
 mod layout;
 mod level;
 mod measure;
 mod meter;
+mod panel;
 mod picture;
 mod state;
 mod store;

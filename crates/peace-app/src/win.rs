@@ -41,6 +41,13 @@ pub fn text(h: HWND) -> String {
 }
 
 /// Changes a text only if it is different, so nothing is redrawn in vain.
+/// The window a control is in.
+#[cfg(test)]
+pub fn parent(h: HWND) -> HWND {
+    // SAFETY: plain window call.
+    unsafe { GetParent(h).unwrap_or_default() }
+}
+
 pub fn set_text(h: HWND, new: &str) {
     if text(h) != new {
         // SAFETY: the string outlives the call.
@@ -101,6 +108,25 @@ pub fn work_area(p: POINT) -> RECT {
     info.rcWork
 }
 
+/// Paints a window off screen first, so nothing flickers.
+pub fn paint(h: HWND, draw: impl FnOnce(HDC, RECT)) {
+    // SAFETY: everything that is created here is released again.
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(h, &mut ps);
+        let r = client(h);
+        let memory = CreateCompatibleDC(Some(dc));
+        let bitmap = CreateCompatibleBitmap(dc, r.right.max(1), r.bottom.max(1));
+        let old = SelectObject(memory, bitmap.into());
+        draw(memory, r);
+        let _ = BitBlt(dc, 0, 0, r.right, r.bottom, Some(memory), 0, 0, SRCCOPY);
+        SelectObject(memory, old);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        let _ = EndPaint(h, &ps);
+    }
+}
+
 /// Space the frame takes around the client area.
 pub fn frame(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> (i32, i32, i32, i32) {
     let mut r = RECT::default();
@@ -110,7 +136,7 @@ pub fn frame(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> (i32, i32, i32, i32) {
 }
 
 /// The fonts of the window, freed with it.
-pub struct Fonts([HFONT; 3]);
+pub struct Fonts([HFONT; 5]);
 
 impl Fonts {
     pub fn new() -> Self {
@@ -120,8 +146,11 @@ impl Fonts {
             // SAFETY: the description outlives the call.
             unsafe { CreateFontIndirectW(&f) }
         };
-        // The same three fonts AutoIt creates for Peace.
-        Fonts([font(-11, 0, DEFAULT_QUALITY, "MS Shell Dlg"), font(-10, 0, PROOF_QUALITY, ""), font(-11, 1, PROOF_QUALITY, "")])
+        // The same fonts AutoIt creates for Peace.
+        Fonts([
+            font(-11, 0, DEFAULT_QUALITY, "MS Shell Dlg"), font(-10, 0, PROOF_QUALITY, ""), font(-11, 1, PROOF_QUALITY, ""),
+            font(-9, 0, PROOF_QUALITY, ""), font(-12, 0, DEFAULT_QUALITY, "Consolas"),
+        ])
     }
     pub fn get(&self, f: Font) -> HFONT {
         self.0[f as usize]

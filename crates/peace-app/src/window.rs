@@ -6,6 +6,7 @@ use crate::{
     lang::Texts,
     layout::{self, id::{self, band, band_of}, Class, Font, Item, Layout, Params, Sizes},
     level, measure,
+    panel::{self, Panel},
     picture::{Icon, Pictures, FILTERS},
     state::State,
     store::{self, Store},
@@ -13,7 +14,7 @@ use crate::{
     writer::Writer,
 };
 use peace_core::{dsp, edit, model::{Filter, MAX_BANDS, MIN_BANDS}, num};
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, time::Duration};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 use windows::{
     core::{w, HSTRING, PCWSTR, PWSTR},
     Win32::{
@@ -23,6 +24,8 @@ use windows::{
         UI::{Controls::{Dialogs::*, *}, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
+
+pub mod effects;
 
 pub const TITLE: &str = concat!("Peter's Equalizer APO Configuration Extension (Peace-rs) ", env!("CARGO_PKG_VERSION"));
 const SHORT: &str = "Peace-rs";
@@ -68,7 +71,11 @@ pub struct App {
     // Audio goes first: its thread posts to the bars.
     pub audio: Audio,
     pictures: Pictures,
-    fonts: Fonts,
+    fonts: Rc<Fonts>,
+    /// The other windows that are open.
+    pub panels: Vec<Panel>,
+    /// Whether balance, bass and treble are in the main window.
+    rows: [bool; 3],
     /// What the lists show.
     lists: RefCell<HashMap<u16, Vec<String>>>,
     icon: Icon,
@@ -136,7 +143,8 @@ pub fn run(options: Options) {
                 after(hwnd);
                 continue;
             }
-            if IsDialogMessageW(hwnd, &msg).as_bool() { continue; }
+            // Tab, Enter and Esc work in every window.
+            if IsDialogMessageW(GetAncestor(msg.hwnd, GA_ROOT), &msg).as_bool() { continue; }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -219,7 +227,7 @@ impl App {
         let number = |section, key, default| ini.number(section, key, default);
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
-            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Fonts::new(), lists: Default::default(), icon,
+            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Rc::new(Fonts::new()), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon,
             sizes: Sizes::from_settings(ini), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: number("General", "Pre Amplifying Hotkey Step", 1.0).abs().max(0.1),
@@ -245,7 +253,7 @@ impl App {
         let l = {
             let fonts = &self.fonts;
             layout::build(&Params {
-                bands: self.state.shown, wide_list: self.wide_list, small: self.small, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
+                bands: self.state.shown, wide_list: self.wide_list, small: self.small, rows: self.rows, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
                 gain: self.state.limits.gain, preamp: self.state.limits.preamp, texts: &self.texts, width_of: &|text, font| fonts.width(text, font) + if font == Font::Link { 12 } else { 8 },
             })
         };
@@ -328,7 +336,7 @@ impl App {
         // SAFETY: controls of this window; `child` removes itself when the control goes.
         unsafe {
             let _ = SetWindowPos(h, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            if matches!(band_of(i.id), Some((_, id::SLIDER | id::FILTER))) || i.id == id::PREAMP_SLIDER { let _ = SetWindowSubclass(h, Some(child), i.id as usize, 0); }
+            if matches!(band_of(i.id), Some((_, id::SLIDER | id::FILTER))) || matches!(i.id, id::PREAMP_SLIDER | id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER) { let _ = SetWindowSubclass(h, Some(child), i.id as usize, 0); }
         }
         if i.class == Class::UpDown {
             win::send(h, UDM_SETBUDDY, self.item(id::DELAY).unwrap_or_default().0 as usize, 0);
@@ -358,13 +366,20 @@ impl App {
             win::send(h, TBM_SETTHUMBLENGTH, 20, 0);
             return;
         }
-        let limit = if control == id::PREAMP_SLIDER { self.state.limits.preamp } else { self.state.limits.gain } * PER_DB;
+        if control == id::BALANCE_SLIDER {
+            range(100, -100);
+            win::send(h, TBM_SETTICFREQ, 10, 0);
+            win::send(h, TBM_SETTHUMBLENGTH, thumb as usize, 0);
+            set(TBM_SETPAGESIZE, (self.wheel * 5.0) as i32);
+            return;
+        }
+        let limit = if matches!(control, id::BASS_SLIDER | id::TREBLE_SLIDER) { 20.0 } else if control == id::PREAMP_SLIDER { self.state.limits.preamp } else { self.state.limits.gain } * PER_DB;
         let ticks = self.state.settings.number("GUI", "Tick Ratio", 6.0).max(1.0);
         range(limit as i32, -limit as i32);
         win::send(h, TBM_SETTICFREQ, (limit / ticks) as usize, 0);
         win::send(h, TBM_SETTHUMBLENGTH, thumb as usize, 0);
         set(TBM_SETPAGESIZE, (self.wheel * PER_DB) as i32);
-        if control != id::PREAMP_SLIDER { set(TBM_SETLINESIZE, (self.wheel * PER_DB) as i32); }
+        if band_of(control).is_some() { set(TBM_SETLINESIZE, (self.wheel * PER_DB) as i32); }
     }
 
     /// Peace's 48 x 48 icon on the colour of the window.
@@ -443,6 +458,7 @@ impl App {
         self.fill_speakers();
         self.fill_devices();
         self.fill_speaker();
+        self.fill_effects();
         self.fill_switches();
         self.fill_volume();
         self.fill_message();
@@ -690,6 +706,8 @@ impl App {
             audio::TASKBAR => if let Some(t) = &self.taskbar { unsafe { let _ = t.SetProgressValue(self.hwnd, w as u64, 100); } },
             WRITTEN => self.fill_message(),
             form::CHOSEN => self.choose_filter(w),
+            panel::EVENT => if let Some(e) = panel::Event::unpack(w, l) { self.panel_event(e) },
+            panel::CLOSED => if let Some(kind) = panel::Kind::from(w) { self.close_panel(kind) },
             graph::CLOSED => self.graph = HWND::default(),
             TRAY => self.tray_message(l as u32),
             SHOW => self.reveal(),
@@ -745,7 +763,7 @@ impl App {
     fn command(&mut self, control: u16, code: u16) {
         const EDIT_FOCUS: u16 = EN_SETFOCUS as u16;
         const EDIT_LEFT: u16 = EN_KILLFOCUS as u16;
-        let editable = matches!(control, id::PREAMP | id::ALL_GAIN | id::ALL_Q | id::DELAY) || matches!(band_of(control), Some((_, id::FREQ | id::GAIN | id::Q)));
+        let editable = matches!(control, id::PREAMP | id::ALL_GAIN | id::ALL_Q | id::DELAY | id::BALANCE | id::BASS | id::TREBLE) || matches!(band_of(control), Some((_, id::FREQ | id::GAIN | id::Q)));
         match (control, code as u32) {
             _ if editable => match code {
                 EDIT_FOCUS => {
@@ -787,6 +805,7 @@ impl App {
         let (shown, limits) = (self.state.shown, self.state.limits);
         match control {
             id::PREAMP => self.state.set_preamp(v, false),
+            id::BALANCE | id::BASS | id::TREBLE => return self.set_row(control, v),
             id::DELAY => {
                 self.state.current().delay = v.max(0.0);
                 self.state.edited();
@@ -825,6 +844,7 @@ impl App {
                 self.audio.tell(Command::Volume(v as f32 / 100.0));
                 self.set(id::VOLUME_LABEL, &format!("{v}%"));
             }
+            id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER => self.set_row(control - 1, self.position(control) as f64 / PER_DB),
             id::PREAMP_SLIDER => {
                 self.state.set_preamp(self.position(control) as f64 / PER_DB, true);
                 let preamp = self.state.speaker().preamp;
@@ -848,6 +868,9 @@ impl App {
         if control == id::PREAMP_SLIDER {
             self.state.set_preamp(self.state.speaker().preamp + step, true);
             self.fill_speaker();
+        } else if matches!(control, id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER) {
+            let step = if control == id::BALANCE_SLIDER { step * 0.05 } else { step };
+            return self.set_row(control - 1, self.position(control) as f64 / PER_DB + step);
         } else if let Some((i, id::SLIDER)) = band_of(control) {
             if !self.state.has_gain(i) { return; }
             self.state.set_gain(i, self.state.speaker().bands[i].gain + step, true);
@@ -870,6 +893,7 @@ impl App {
                 self.state.edited();
                 self.after_band(i);
             }
+            _ if matches!(control, id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER) => self.set_row(control - 1, 0.0),
             _ => {}
         }
     }
@@ -949,6 +973,7 @@ impl App {
                 self.after_shape();
             },
             id::GRAPH => self.toggle_graph(),
+            id::EFFECTS | id::EFFECTS_ON => self.open_effects(),
             id::SAVE => self.save_dialog(),
             id::RENAME => self.rename_dialog(),
             id::DELETE => self.delete(),
@@ -973,7 +998,7 @@ impl App {
             id::DONATE | id::PAYPAL => self.open(PEACE),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
-            } else if matches!(control, id::EFFECTS | id::EFFECTS_ON | id::COMMANDS | id::COMMANDS_ON | id::TEST | id::AUTOEQ | id::HOTKEY | id::SHORTCUT | id::EXPORT | id::SETTINGS | id::AUTOMATION | id::MIDI | id::PREDEFINED | id::DETACH) {
+            } else if matches!(control, id::COMMANDS | id::COMMANDS_ON | id::TEST | id::AUTOEQ | id::HOTKEY | id::SHORTCUT | id::EXPORT | id::SETTINGS | id::AUTOMATION | id::MIDI | id::PREDEFINED | id::DETACH) {
                 self.not_ported(control);
             },
         }
@@ -982,7 +1007,7 @@ impl App {
     fn not_ported(&mut self, control: u16) {
         let more = match control {
             id::AUTOEQ => self.texts.own("Download the ParametricEQ.txt of your headphones from the AutoEq project and open it with Import.", "Скачайте ParametricEQ.txt своих наушников из проекта AutoEq и откройте его кнопкой «Импорт»."),
-            id::EFFECTS | id::EFFECTS_ON | id::COMMANDS | id::COMMANDS_ON => self.texts.own("What is stored in your configurations still works.", "То, что уже сохранено в ваших конфигурациях, продолжает работать."),
+            id::COMMANDS | id::COMMANDS_ON => self.texts.own("What is stored in your configurations still works.", "То, что уже сохранено в ваших конфигурациях, продолжает работать."),
             _ => "",
         };
         let text = self.texts.own("This part of Peace has not been ported yet.", "Эта часть Peace ещё не перенесена.");
