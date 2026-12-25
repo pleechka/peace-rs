@@ -19,9 +19,9 @@ const ICON_Y: i32 = 319;
 
 impl App {
     /// The modifiers in front of the keys of configurations.
-    fn modifiers(&self) -> String { self.state.settings.get("General", "Hotkey Combination").unwrap_or("^!").to_string() }
+    pub(super) fn modifiers(&self) -> String { self.state.settings.get("General", "Hotkey Combination").unwrap_or("^!").to_string() }
 
-    fn modifiers_name(&self) -> String {
+    pub(super) fn modifiers_name(&self) -> String {
         let m = self.modifiers();
         [('+', 910), ('^', 912), ('!', 914)].into_iter().filter(|k| m.contains(k.0)).map(|k| self.texts.get(k.1)).collect::<Vec<_>>().join(" ")
     }
@@ -54,6 +54,9 @@ impl App {
         for name in &self.state.presets {
             if let Some(k) = self.state.keys.get(name) { add(Some(combine(&modifiers, k)), Action::Preset(name.clone())); }
         }
+        for (name, set) in &self.state.sets {
+            if !set.key.is_empty() { add(Some(combine(&modifiers, &set.key)), Action::Set(name.clone())); }
+        }
         self.hotkeys.set(self.hwnd, keys);
     }
 
@@ -71,9 +74,15 @@ impl App {
         }
     }
 
-    pub(super) fn act(&mut self, action: Action) {
+    pub fn act(&mut self, action: Action) {
         self.finish_edit();
         match action {
+            Action::Preset(name) if self.state.auto.key(&name).is_some() => {
+                if !self.state.automatic() { return; }
+                let Some(on) = self.switch_beside(&name, None) else { return };
+                self.automation_sound(if on { 0 } else { 1 });
+            }
+            Action::Set(name) => { self.activate_set(&name); }
             Action::Preset(name) => {
                 if name == self.state.selected && !self.state.changed || !self.state.presets.contains(&name) { return; }
                 self.activate(&name);
@@ -130,13 +139,13 @@ impl App {
         match self.state.keys.get(name) { Some(k) => format!("{name} <{k}>"), None => name.into() }
     }
 
-    fn key_list(&self, p: &Panel, x: i32, y: i32, w: i32, key: Option<&String>, tip: &str) {
+    pub(super) fn key_list(&self, p: &Panel, x: i32, y: i32, w: i32, key: Option<&String>, tip: &str) {
         let lines: Vec<&str> = [self.texts.get(1245)].into_iter().chain(KEYS.iter().map(|k| k.1)).collect();
         let chosen = key.and_then(|k| KEYS.iter().position(|(stored, _)| stored == k)).map_or(0, |i| i + 1);
         p.combo(KEY, x, y, w, &lines, chosen, tip);
     }
 
-    fn chosen_key(p: &Panel) -> Option<&'static str> {
+    pub(super) fn chosen_key(p: &Panel) -> Option<&'static str> {
         Some(KEYS.get(p.chosen(KEY).checked_sub(1)?)?.0)
     }
 

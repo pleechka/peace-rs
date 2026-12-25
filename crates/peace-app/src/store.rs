@@ -1,5 +1,5 @@
 //! The Equalizer APO configuration folder: presets and Peace's settings file.
-use peace_core::{ini::{self, Ini}, model::Config, preset::{self, Limits}};
+use peace_core::{automation::Set, ini::{self, Ini}, model::Config, preset::{self, Limits}};
 use std::{fs, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use windows::{
     core::{w, HSTRING, PCWSTR},
@@ -49,6 +49,32 @@ impl Store {
         unsafe { let _ = WritePrivateProfileStringW(&HSTRING::from(section), &HSTRING::from(key), &HSTRING::from(value), &file); }
     }
 
+    /// Puts other lines in place of a section.
+    pub fn replace(&self, section: &str, lines: &[(String, String)]) {
+        let (name, file) = (HSTRING::from(section), HSTRING::from(self.dir.join("peace.ini").as_os_str()));
+        // SAFETY: all strings outlive the call. Without a key the section is removed.
+        unsafe { let _ = WritePrivateProfileStringW(&name, PCWSTR::null(), PCWSTR::null(), &file); }
+        for (key, value) in lines { self.set_in(section, key, value); }
+    }
+
+    pub fn set_path(&self, name: &str) -> PathBuf { self.folder.join(format!("{name}.peaceset")) }
+
+    /// Configurations that are activated together.
+    pub fn sets(&self) -> Vec<(String, Set)> {
+        let mut all: Vec<(String, Set)> = self.names("peaceset").into_iter().filter_map(|name| {
+            let set = Set::read(&Ini::parse(&ini::decode(&fs::read(self.set_path(&name)).ok()?)));
+            Some((name, set))
+        }).collect();
+        all.sort_by_key(|s| s.0.to_lowercase());
+        all
+    }
+
+    fn names(&self, extension: &str) -> Vec<String> {
+        fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)))
+            .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned())).collect()
+    }
+
     pub fn path(&self, preset: &str) -> PathBuf {
         self.folder.join(format!("{preset}.peace"))
     }
@@ -58,11 +84,8 @@ impl Store {
     }
 
     pub fn presets(&self) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(&self.folder).into_iter().flatten().flatten()
-            .map(|f| f.path())
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("peace")))
-            .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
-            .filter(|n| n != LAST).collect();
+        let mut v = self.names("peace");
+        v.retain(|n| n != LAST);
         v.sort_by_key(|n| n.to_lowercase());
         v
     }
@@ -72,6 +95,11 @@ impl Store {
         let text = ini::decode(&fs::read(self.path(preset)).ok()?);
         let own = text.find("[Configuration]")?;
         Ini::parse(&text[own..]).get("Configuration", "HotKey").filter(|k| !k.is_empty()).map(str::to_string)
+    }
+
+    /// The number other programs choose a configuration by, or 0.
+    pub fn number(&self, preset: &str) -> isize {
+        fs::read(self.path(preset)).map_or(0, |b| Ini::parse(&ini::decode(&b)).number("General", "Id", 0.0) as isize)
     }
 
     pub fn set_key(&self, preset: &str, key: Option<&str>) {

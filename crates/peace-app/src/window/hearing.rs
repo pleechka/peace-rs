@@ -465,7 +465,7 @@ impl App {
     fn read_test(&mut self, title: u16) -> Option<(PathBuf, Test)> {
         let path = self.choose_a_file(self.texts.get(title), &self.hearing_files())?;
         let test = std::fs::read(&path).ok().and_then(|b| Test::read(&peace_core::ini::decode(&b)));
-        if test.is_none() { self.tell(&self.texts.own("There is no test result in this file.", "В этом файле нет результата проверки.").to_string()); }
+        if test.is_none() { self.tell(self.texts.own("There is no test result in this file.", "В этом файле нет результата проверки.")); }
         Some((path, test?))
     }
 

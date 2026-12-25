@@ -41,10 +41,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult, Automation, Set, AboutGain }
 
 impl Kind {
-    const ALL: [Kind; 33] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult];
+    const ALL: [Kind; 36] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult, Kind::Automation, Kind::Set, Kind::AboutGain];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -52,9 +52,9 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
-            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
+            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save | Kind::Set => "Save", Kind::Automation => "Automation", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
             Kind::Translate => "Translation", Kind::Import => "Import", Kind::Hearing => "Test", Kind::UseResult => "Use", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction => "",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain => "",
         }
     }
     /// All windows whose place is remembered.
@@ -62,7 +62,7 @@ impl Kind {
     /// Disappears when something else is clicked.
     fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider | Kind::GraphSelect) }
     /// Appears beside the mouse instead of in the middle.
-    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction) }
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
@@ -246,6 +246,18 @@ impl Panel {
         win::send(h, LB_SETHORIZONTALEXTENT, lines.iter().map(|l| self.width(l)).max().unwrap_or(0) as usize, 0);
         h
     }
+    /// Replaces the lines of a list and chooses one of them.
+    pub fn relist(&self, id: u16, lines: &[String], chosen: Option<usize>) {
+        let h = self.item(id);
+        win::send(h, WM_SETREDRAW, 0, 0);
+        win::send(h, LB_RESETCONTENT, 0, 0);
+        for l in lines { win::send_text(h, LB_ADDSTRING, 0, l); }
+        win::send(h, LB_SETHORIZONTALEXTENT, lines.iter().map(|l| self.width(l)).max().unwrap_or(0) as usize, 0);
+        win::send(h, LB_SETCURSEL, chosen.unwrap_or(usize::MAX), 0);
+        win::send(h, WM_SETREDRAW, 1, 0);
+    }
+    /// The chosen line of a list.
+    pub fn line(&self, id: u16) -> Option<usize> { usize::try_from(win::send(self.item(id), LB_GETCURSEL, 0, 0)).ok() }
     /// A table for thousands of lines. It asks for their texts when it shows them; `rows` tells where from.
     pub fn table(&self, id: u16, area: Area, columns: &[(&str, i32)], tip: &str) {
         let h = self.add(id, WC_LISTVIEWW, area, 0x0001_0000 | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_OWNERDATA, 0x200, Font::Normal, "", tip);

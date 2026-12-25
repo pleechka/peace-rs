@@ -12,7 +12,14 @@ pub const COLORS: [&str; 13] = ["red", "yellow", "red", "green", "cyan", "purple
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Item { Settings = 1, Effects, Mute, Preamp, Devices, Configurator, Positions, Window, Switch, KeepWindows, Startup, Restart, Exit }
 const ITEMS: [Item; 13] = [Item::Settings, Item::Effects, Item::Mute, Item::Preamp, Item::Devices, Item::Configurator, Item::Positions, Item::Window, Item::Switch, Item::KeepWindows, Item::Startup, Item::Restart, Item::Exit];
-const PRESETS: usize = 1000;
+/// The lines of the submenus are counted from here.
+const LINES: usize = 1000;
+
+/// What a line of a submenu does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Line { Preset(String), Switch(String), Set(String), About(String) }
+/// The title of a submenu and its lines with their check marks.
+type Submenu = (String, Vec<(String, bool, Line)>);
 
 impl App {
     pub(super) fn tray_active(&self) -> bool { self.state.settings.number("General", "Tray Active", 1.0) != 0.0 }
@@ -130,9 +137,10 @@ impl App {
         let named = |n| self.texts.with(n, SHORT);
         let text = |n| self.texts.get(n).to_string();
         let startup = self.startup_file().is_some_and(|f| f.exists());
-        // SAFETY: the menu is destroyed at the end, together with its submenu.
+        let submenus = self.tray_submenus();
+        // SAFETY: the menu is destroyed at the end, together with its submenus.
         let choice = unsafe {
-            let (Ok(menu), Ok(presets)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
+            let Ok(menu) = CreatePopupMenu() else { return };
             let add = |item: Item, text: String, checked: bool| { let _ = AppendMenuW(menu, if checked { MF_CHECKED } else { MF_STRING }, item as usize, &HSTRING::from(text)); };
             let line = || { let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None); };
             add(Item::Settings, text(2017), false);
@@ -152,10 +160,15 @@ impl App {
             add(Item::Startup, named(2080), startup);
             add(Item::Restart, named(2090), false);
             line();
-            for (i, p) in self.state.presets.iter().enumerate() {
-                let _ = AppendMenuW(presets, if *p == self.state.selected { MF_CHECKED } else { MF_STRING }, PRESETS + i, &HSTRING::from(self.preset_line(p).replace('&', "&&")));
+            let mut number = LINES;
+            for (title, lines) in &submenus {
+                let Ok(submenu) = CreatePopupMenu() else { continue };
+                for (text, checked, _) in lines {
+                    let _ = AppendMenuW(submenu, if *checked { MF_CHECKED } else { MF_STRING }, number, &HSTRING::from(text.replace('&', "&&")));
+                    number += 1;
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, submenu.0 as usize, &HSTRING::from(title.as_str()));
             }
-            let _ = AppendMenuW(menu, MF_POPUP, presets.0 as usize, &HSTRING::from(text(2040)));
             line();
             add(Item::Exit, text(2100), false);
             let p = win::cursor();
@@ -166,7 +179,50 @@ impl App {
             choice
         };
         if let Some(item) = ITEMS.into_iter().find(|i| *i as usize == choice) { return self.tray_choice(item); }
-        if let Some(name) = choice.checked_sub(PRESETS).and_then(|i| self.state.presets.get(i)).cloned() { self.tray_preset(&name); }
+        if let Some((_, _, line)) = choice.checked_sub(LINES).and_then(|i| submenus.into_iter().flat_map(|s| s.1).nth(i)) { self.tray_line(line); }
+    }
+
+    pub fn tray_submenus(&self) -> Vec<Submenu> {
+        let t = |n| self.texts.get(n);
+        let (auto, selected) = (&self.state.auto, &self.state.selected);
+        let mut all: Vec<Submenu> = Vec::new();
+        let automatic = self.state.on && self.state.automatic();
+        let on: Vec<&String> = auto.keys.iter().filter(|k| k.1).map(|k| &k.0).collect();
+        if automatic && !(auto.always.is_empty() && on.is_empty()) {
+            let mut lines = Vec::new();
+            if !selected.is_empty() { lines.push((format!("{}: {}", t(2044), self.state.title()), true, Line::About(selected.clone()))); }
+            let once = self.setting("Automation Same Configuration", 1.0);
+            for p in &auto.always {
+                let twice = once && p == selected;
+                lines.push((format!("{}{}: {p}", t(2045), if twice { format!(" {}", t(2049)) } else { String::new() }), !twice, Line::About(p.clone())));
+            }
+            lines.extend(on.iter().map(|p| (format!("{}: {p}", t(2046)), true, Line::About(p.to_string()))));
+            all.push((self.texts.with(2043, &lines.iter().filter(|l| l.1).count().to_string()), lines));
+        }
+        all.push((t(2040).into(), self.state.presets.iter().map(|p| (self.preset_line(p), p == selected, Line::Preset(p.clone()))).collect()));
+        if automatic && !auto.keys.is_empty() { all.push((t(2060).into(), auto.keys.iter().map(|(p, on)| (p.clone(), *on, Line::Switch(p.clone()))).collect())); }
+        if !self.state.sets.is_empty() { all.push((t(2065).into(), self.state.sets.iter().map(|(name, _)| (name.clone(), *name == self.state.set, Line::Set(name.clone()))).collect())); }
+        all
+    }
+
+    pub fn tray_line(&mut self, line: Line) {
+        match line {
+            Line::Preset(name) => self.tray_preset(&name),
+            Line::Switch(name) => if self.switch_beside(&name, None).is_some() { self.watch_programs(); },
+            Line::Set(name) => { self.activate_set(&name); }
+            Line::About(name) => if let Some(text) = self.about_preset(&name) { self.tell(&text); },
+        }
+    }
+
+    /// What a configuration does, in a few words.
+    pub fn about_preset(&self, name: &str) -> Option<String> {
+        let c = self.state.store.load(name, &self.state.limits).ok()?;
+        let mut lines = vec![name.to_string(), format!("{}: {}", self.texts.get(2048), if c.device.is_empty() { self.texts.get(195) } else { &c.device })];
+        let own = |en, ru| self.texts.own(en, ru);
+        lines.extend(c.speakers.iter().filter(|s| s.equalized(s.bands.len())).map(|s| format!("{} {} {}", self.texts.get(2047), s.name, own("is equalized", "изменён эквалайзером"))));
+        if self.state.effects_in(&c) { lines.push(own("There are effects.", "Есть эффекты.").into()); }
+        if State::commands_in(&c) { lines.push(own("There are commands.", "Есть команды.").into()); }
+        Some(lines.join("\r\n"))
     }
 
     fn tray_preset(&mut self, name: &str) {

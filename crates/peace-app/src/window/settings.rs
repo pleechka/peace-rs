@@ -14,10 +14,7 @@ pub mod settings_id {
     pub const TRANSLATE: u16 = 107;
     pub const LOOK: u16 = 108;
     pub const DEFAULTS: u16 = 109;
-    /// The buttons of the tabs, their titles while they are open and the lines beside those.
-    pub const TABS: u16 = 110;
-    pub const TITLES: u16 = 120;
-    pub const LINES: [u16; 2] = [130, 140];
+    pub use super::tabs::{LINES, TABS};
     pub const FRAME: u16 = 150;
 
     pub const SHOW_MODE: u16 = 1001;
@@ -180,7 +177,7 @@ const SOUND_GROUPS: [SoundGroup; 3] = [
     (1238, 1239, 146, "Beep On/Off", "Beep On/Off Volume", &[("Beep On", 0.0), ("Beep Off", 1.0)]),
     (1251, 1252, 248, "Beep Pre Amp", "Beep Pre Amp Volume", &[("Beep Pre Amp", 0.0)]),
 ];
-const SOUND_NAMES: std::ops::Range<u16> = 950..962;
+pub(super) const SOUND_NAMES: std::ops::Range<u16> = 950..962;
 const FONTS: [&str; 27] = [
     "Arial", "Bahnschrift", "Calibri", "Candara", "Comic Sans MS", "Consolas", "Constantia", "Courier New", "Ebrima", "Franklin Gothic Medium", "Gadugi", "Georgia", "Javanese Text",
     "Lucida Console", "Lucida Sans", "Lucida Sans Typewriter", "Microsoft Sans Serif", "Nirmala UI", "Palatino Linotype", "Segoe Print", "Segoe UI", "Sitka Banner", "Sylfaen", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana",
@@ -271,17 +268,8 @@ impl App {
     }
 
     fn build_tabs(&self, p: &Panel) {
-        let mut x = 12;
-        for (i, (text, tip)) in [(1102, 1103), (805, 806), (1104, 1105), (1106, 1107), (1108, 1109), (1450, 1451)].into_iter().enumerate() {
-            let (text, i) = (self.texts.get(text), i as u16 + 1);
-            let w = p.width(text) + 6;
-            p.button(TABS + i, x, 12, w, text, &self.texts.with(tip, SHORT));
-            p.label(TITLES + i, x + 3 + (i == 1) as i32, 18, 0, text);
-            let frame = |id, x, w: i32| if w > 0 { p.add(id + i, win::STATIC, (x, 10, w, 30), 0x12, 0, Font::Normal, "", ""); };
-            frame(LINES[0], 10, x - 12);
-            frame(LINES[1], x + w, (890 - x - w).max(1));
-            x += w + 5;
-        }
+        let all = [(1102, 1103), (805, 806), (1104, 1105), (1106, 1107), (1108, 1109), (1450, 1451)].map(|(text, tip)| (self.texts.get(text), self.texts.with(tip, SHORT)));
+        tabs::build(p, (12, 12), 890, &all);
         p.add(FRAME, win::STATIC, (10, 38, 880, 329), 0x12, 0, Font::Normal, "", "");
     }
 
@@ -421,7 +409,7 @@ impl App {
     }
 
     /// The first line of a list of sounds is the user's own file.
-    fn fill_sounds(&self, p: &Panel, id: u16, file: &str, chosen: i32) {
+    pub(super) fn fill_sounds(&self, p: &Panel, id: u16, file: &str, chosen: i32) {
         let h = p.item(id);
         let own = Path::new(file).file_stem().map_or(self.texts.get(949).to_string(), |f| self.texts.with(948, &f.to_string_lossy()));
         crate::panel::fill(h, std::iter::once(own.as_str()).chain(SOUND_NAMES.map(|n| self.texts.get(n))));
@@ -442,18 +430,7 @@ impl App {
     fn show_tab(&mut self, tab: u16) {
         self.shown.tab = tab;
         let Some(p) = self.panel(Kind::Settings) else { return };
-        for h in win::children(p.hwnd) {
-            // SAFETY: a control of this window.
-            let id = unsafe { GetDlgCtrlID(h) } as u16;
-            let shown = match id {
-                i if (TABS + 1..TABS + 7).contains(&i) => i - TABS != tab,
-                i if (TITLES..LINES[1] + 10).contains(&i) => i % 10 == tab,
-                1000.. => id / 1000 == tab && Self::makes_sense(p, id),
-                _ => true,
-            };
-            // SAFETY: a control of this window.
-            unsafe { let _ = ShowWindow(h, if shown { SW_SHOWNA } else { SW_HIDE }); }
-        }
+        tabs::show(p, tab, Self::makes_sense);
     }
 
     fn fill_dependent(&self) {
@@ -519,7 +496,7 @@ impl App {
         self.entries().into_iter().filter(|(section, key, value, default)| !same(value, self.state.settings.get(section, key).unwrap_or(default))).collect()
     }
 
-    fn save_settings(&mut self) {
+    pub(super) fn save_settings(&mut self) {
         if !self.state.allowed() { return self.fill_message(); }
         if self.panel(Kind::SliderKeys).is_some() { self.take_slider_keys(); }
         let changes = self.changes();
@@ -664,15 +641,20 @@ impl App {
         if !(1..3).contains(&part) || code != CBN_SELCHANGE as u16 { return; }
         let place = sound_place(group, part as usize - 1);
         let Some(p) = self.panel(Kind::Settings) else { return };
-        let (chosen, volume) = (p.chosen(id), p.position(SOUNDS + 10 * group as u16 + 8) as f64);
-        if chosen == 0 {
+        let volume = p.position(SOUNDS + 10 * group as u16 + 8) as f64;
+        self.shown.files[place] = self.sound_chosen(Kind::Settings, id, self.shown.files[place].clone(), volume).1;
+    }
+
+    /// Another sound was chosen in a list. The first one is the user's own file, which this asks for. Gives its number and that file.
+    pub(super) fn sound_chosen(&mut self, kind: Kind, id: u16, mut file: String, volume: f64) -> (i32, String) {
+        let chosen = self.panel(kind).map_or(0, |p| p.chosen(id)) as i32 - 1;
+        if chosen < 0 {
             let title = self.texts.get(945).to_string();
-            if let Some(file) = self.choose_a_file(&title, &format!("{} (*.wav)\0*.wav\0", self.texts.get(946))) { self.shown.files[place] = file.display().to_string(); }
-            let file = self.shown.files[place].clone();
-            let Some(p) = self.panels.iter().find(|p| p.kind == Kind::Settings) else { return };
-            self.fill_sounds(p, id, &file, 0);
+            if let Some(new) = self.choose_a_file(&title, &format!("{} (*.wav)\0*.wav\0", self.texts.get(946))) { file = new.display().to_string(); }
+            if let Some(p) = self.panels.iter().find(|p| p.kind == kind) { self.fill_sounds(p, id, &file, 0); }
         }
-        if self.answers.is_none() { sound::play(chosen as i32 - 1, &self.shown.files[place], volume, false, false); }
+        if self.answers.is_none() { sound::play(chosen, &file, volume, false, false); }
+        (chosen, file)
     }
 
     fn default_settings(&mut self) {

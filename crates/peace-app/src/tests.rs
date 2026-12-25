@@ -1,11 +1,11 @@
 //! Opens real windows on a temporary folder and uses them through the same
 //! messages that Windows sends.
-use crate::{layout::id::{self, band, BANDS}, level, panel::Kind, store::LAST, win, window::{self, with, App, Options}};
+use crate::{layout::id::{self, band, BANDS}, level, panel::Kind, store::LAST, win, window::{self, control, with, App, Options}};
 use peace_core::{apo, ini, model::{Filter, MAX_BANDS, MIN_BANDS}, num, preset::{self, Limits}};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::{RwLock, RwLockReadGuard}, time::{Duration, Instant}};
 use windows::Win32::{
     Foundation::*,
-    System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS},
+    System::{DataExchange::COPYDATASTRUCT, Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS}},
     UI::{Controls::*, WindowsAndMessaging::*},
 };
 
@@ -1410,7 +1410,7 @@ fn settings_tab(w: &Window, tab: u16) {
 
 #[test]
 fn settings_are_stored_and_used() {
-    use crate::window::settings::settings_id::*;
+    use crate::window::{settings::settings_id::*, tabs::TITLES};
     let w = Window::open("settings");
     let p = |id| w.part(Kind::Settings, id);
     // Looking changes nothing, and closing asks nothing then.
@@ -1535,7 +1535,7 @@ fn settings_have_room_in_every_language() { room_in_languages(0); }
 fn settings_have_room_in_the_other_languages() { room_in_languages(1); }
 
 fn room_in_languages(half: usize) {
-    use crate::window::settings::settings_id::*;
+    use crate::window::{settings::settings_id::*, tabs::TITLES};
     let w = Window::open(if half == 0 { "room" } else { "room 2" });
     let fonts = win::Fonts::new(8.5, "");
     let mut tight = Vec::new();
@@ -1779,6 +1779,8 @@ fn tight_texts(panel: HWND, fonts: &win::Fonts) -> Vec<String> {
         let class = crate::skin::class(h);
         // Little arrows overlap the border of their field.
         if class == "Button" && kind == 7 || class == "msctls_updown32" { return None; }
+        // Frames lie around other things.
+        if class == "Static" && win::style(h) & 0x1F == 0x12 { return None; }
         // Buttons with a picture only have a text for screen readers.
         let text = if matches!(class.as_str(), "Button" | "Static") && !(class == "Button" && win::style(h) & 0x80 != 0) { win::text(h) } else { String::new() };
         let own = text.lines().map(|l| fonts.width(l, crate::layout::Font::Normal)).max().unwrap_or(0) + if class == "Button" && matches!(kind, 3 | 9) { 16 } else { 0 };
@@ -2316,4 +2318,366 @@ fn the_graph_windows_have_room_in_every_language() {
         }
     }
     assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
+/// Waits until Equalizer APO gets exactly this.
+#[track_caller]
+fn sends(w: &Window, wanted: &str) {
+    let start = Instant::now();
+    loop {
+        let now = fs::read(w.dir.join("peace.txt")).map(|b| ini::decode(&b)).unwrap_or_default();
+        if now == wanted { return; }
+        assert!(start.elapsed() < Duration::from_secs(5), "{now}\n--- instead of\n{wanted}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn lines_of(w: &Window, kind: Kind, id: u16) -> Vec<String> {
+    let h = w.part(kind, id);
+    (0..win::send(h, LB_GETCOUNT, 0, 0).max(0) as usize).map(|i| {
+        let mut text = vec![0u16; win::send(h, LB_GETTEXTLEN, i, 0) as usize + 1];
+        let n = win::send(h, LB_GETTEXT, i, text.as_mut_ptr() as isize) as usize;
+        String::from_utf16_lossy(&text[..n])
+    }).collect()
+}
+
+/// Closes a window like its X does. `id` is any of its controls.
+fn close_window(w: &Window, kind: Kind, id: u16) {
+    win::send(win::parent(w.part(kind, id)), WM_CLOSE, 0, 0);
+    w.pump();
+}
+
+/// Clicks on a line of a list.
+fn click_line(w: &Window, kind: Kind, id: u16, text: &str) {
+    let i = lines_of(w, kind, id).iter().position(|l| l == text).unwrap_or_else(|| panic!("no {text} in {id}: {:?}", lines_of(w, kind, id)));
+    let h = w.part(kind, id);
+    win::send(h, LB_SETCURSEL, i, 0);
+    win::send(win::parent(h), WM_COMMAND, id as usize | (LBN_SELCHANGE as usize) << 16, h.0 as isize);
+    w.pump();
+}
+
+#[test]
+fn configurations_beside_the_chosen_one() {
+    use crate::window::automation::automation_id::*;
+    const K: Kind = Kind::Automation;
+    let mut w = Window::open("automation");
+    let names = w.app(|a| a.state.presets.clone());
+    let others: Vec<String> = names.iter().filter(|n| *n != "Rock").cloned().collect();
+    let (one, two) = (others[0].as_str(), others[1].as_str());
+    let (one_text, rock) = (w.expected(one), w.expected("Rock"));
+    w.click(id::AUTOMATION);
+    assert_eq!(lines_of(&w, K, FOR_ALWAYS), names);
+
+    // Always active: its commands come first, and the main list has a plus.
+    click_line(&w, K, FOR_ALWAYS, one);
+    w.press(K, ADD_ALWAYS);
+    assert_eq!(lines_of(&w, K, ALWAYS), [one]);
+    sends(&w, &format!("{one_text}\r\n{rock}"));
+    let main_list = || w.app(|a| { let h = a.item(id::PRESETS).unwrap(); let i = a.state.presets.iter().position(|p| p == one).unwrap(); let mut t = [0u16; 200]; let n = win::send(h, LB_GETTEXT, i, t.as_mut_ptr() as isize) as usize; String::from_utf16_lossy(&t[..n]) });
+    assert!(main_list().starts_with(&format!("+{one}")), "{}", main_list());
+    // It can only be there once.
+    w.press(K, ADD_ALWAYS);
+    assert_eq!(lines_of(&w, K, ALWAYS), [one]);
+    // The chosen one counts once, unless the user wants it twice.
+    click_line(&w, K, FOR_ALWAYS, "Rock");
+    w.press(K, ADD_ALWAYS);
+    sends(&w, &format!("{one_text}\r\n{rock}"));
+    w.press(K, ONCE);
+    sends(&w, &format!("{one_text}\r\n{rock}\r\n{rock}"));
+    w.press(K, ONCE);
+    click_line(&w, K, ALWAYS, "Rock");
+    assert_eq!(lines_of(&w, K, ALWAYS), [one]);
+
+    // A set remembers them together with the chosen one.
+    w.press(K, SAVE_SET);
+    win::set_text(w.part(Kind::Set, NAME), "Evening");
+    w.pick(Kind::Set, crate::window::keys::key_id::KEY, 5);
+    w.press(Kind::Set, WITH_MAIN);
+    w.press(Kind::Set, SAVE);
+    assert!(w.dir.join("Evening.peaceset").exists());
+    let key = w.app(|a| a.state.sets[0].1.key.clone());
+    assert_eq!(lines_of(&w, K, SETS), [format!("Evening <{key}>")]);
+    click_line(&w, K, ALWAYS, one);
+    sends(&w, &rock);
+    assert_eq!(win::text(w.part(K, SAVE_SET)), "* Save");
+    w.app(|a| a.activate(two));
+    click_line(&w, K, SETS, &format!("Evening <{key}>"));
+    assert_eq!((lines_of(&w, K, ALWAYS), w.app(|a| a.state.selected.clone())), (vec![one.to_string()], "Rock".to_string()));
+    sends(&w, &format!("{one_text}\r\n{rock}"));
+    assert_eq!(win::text(w.part(K, SAVE_SET)), "Save");
+
+    // Configurations that a key switches.
+    let two_text = w.expected(two);
+    click_line(&w, K, FOR_KEYS, two);
+    w.press(K, ADD_OFF);
+    assert_eq!((lines_of(&w, K, KEYS_OFF), lines_of(&w, K, KEYS_ON).len()), (vec![two.to_string()], 0));
+    sends(&w, &format!("{one_text}\r\n{rock}"));
+    w.app(|a| a.act(crate::hotkey::Action::Preset(two.into())));
+    assert_eq!((lines_of(&w, K, KEYS_ON), w.app(|a| a.state.selected.clone())), (vec![two.to_string()], "Rock".to_string()));
+    sends(&w, &format!("{one_text}\r\n{two_text}\r\n{rock}"));
+    // Without automation everything beside the chosen one is silent, and the key does nothing.
+    w.app(|a| a.set_automatic(false));
+    sends(&w, &rock);
+    w.app(|a| a.act(crate::hotkey::Action::Preset(two.into())));
+    assert_eq!(lines_of(&w, K, KEYS_ON), [two]);
+    w.app(|a| a.set_automatic(true));
+
+    // The menu in the notification area says and does the same.
+    use crate::window::tray::Line;
+    let menu = |w: &Window| w.app(|a| a.tray_submenus());
+    let titles = |w: &Window| menu(w).into_iter().map(|s| s.0).collect::<Vec<_>>();
+    assert_eq!(titles(&w), ["3 active configurations", "Configurations", "Hotkey configurations", "Sets of configurations"]);
+    assert_eq!(menu(&w)[0].1.iter().map(|l| l.0.clone()).collect::<Vec<_>>(), ["Main screen: Rock".to_string(), format!("Always active: {one}"), format!("Hotkey active: {two}")]);
+    assert_eq!(menu(&w)[1].1.iter().filter(|l| l.1).map(|l| l.2.clone()).collect::<Vec<_>>(), [Line::Preset("Rock".into())]);
+    w.app(|a| a.tray_line(Line::Switch(two.into())));
+    assert_eq!(menu(&w)[2].1, [(two.to_string(), false, Line::Switch(two.into()))]);
+    w.app(|a| a.tray_line(Line::Switch(two.into())));
+    w.app(|a| a.tray_line(Line::Set("Evening".into())));
+    assert!(menu(&w)[3].1[0].1);
+    let about = w.app(|a| a.about_preset("Rock").unwrap());
+    assert!(about.starts_with("Rock\r\nDevice: All devices\r\nSpeaker All is equalized"), "{about}");
+    w.app(|a| a.set_automatic(false));
+    assert_eq!(titles(&w), ["Configurations", "Sets of configurations"]);
+    w.app(|a| a.set_automatic(true));
+
+    // Everything is there again after the next start, also what was renamed.
+    w.app(|a| { a.state.rename(one, "Renamed").unwrap(); a.fill_presets(); });
+    w.close();
+    w.start("English");
+    let auto = w.app(|a| a.state.auto.clone());
+    assert_eq!((auto.always, auto.keys), (vec!["Renamed".to_string()], vec![(two.to_string(), true)]));
+    assert_eq!(w.app(|a| a.state.sets[0].1.clone()).presets, ["Renamed"]);
+    sends(&w, &format!("{one_text}\r\n{two_text}\r\n{rock}"));
+    // A deleted one is gone everywhere.
+    w.app(|a| a.activate(two));
+    w.answer(&["yes"]);
+    w.click(id::DELETE);
+    assert!(w.app(|a| a.state.auto.keys.is_empty()));
+    // The set can go, too.
+    w.click(id::AUTOMATION);
+    click_line(&w, K, SETS, &format!("Evening <{key}>"));
+    w.answer(&["yes"]);
+    w.press(K, DELETE_SET);
+    assert!(!w.dir.join("Evening.peaceset").exists() && lines_of(&w, K, SETS).is_empty());
+}
+
+#[test]
+fn programs_and_devices_choose_a_configuration() {
+    use crate::{audio::Device, window::automation::automation_id::*};
+    const K: Kind = Kind::Automation;
+    let w = Window::open("rules");
+    let two = w.app(|a| a.state.presets.iter().find(|n| *n != "Rock").cloned().unwrap());
+    let device = |name: &str, guid: &str, default, input| Device { guid: guid.into(), name: name.into(), rate: 48000, default, input };
+    let devices = |all: Vec<Device>| w.app(|a| { *a.audio.devices.lock().unwrap() = all; a.follow_devices(); a.state.selected.clone() });
+    let all = |first: bool, input: bool| vec![device("Speakers", "{1}", first, false), device("Headphones", "{2}", !first, false), device("Microphone", "{3}", input, true), device("Other microphone", "{4}", !input, true)];
+    assert_eq!(devices(all(true, true)), "Rock");
+
+    // This very program is in the list of all of them.
+    w.app(|a| a.show_automation());
+    w.press(K, SHOW_ALL);
+    let own = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    click_line(&w, K, FOR_PROGRAM, &two);
+    click_line(&w, K, PROGRAMS, &own);
+    w.press(K, ADD_PROGRAM);
+    assert_eq!(lines_of(&w, K, PROGRAM_RULES), [format!("{own} activates {two}")]);
+    // With numbers the rule still only has the name.
+    w.press(K, SHOW_NUMBERS);
+    let line = lines_of(&w, K, PROGRAMS).into_iter().find(|l| l.starts_with(&own)).unwrap();
+    assert!(line.ends_with(&format!(" - {}", std::process::id())), "{line}");
+
+    let run = |all: &[(u32, &str)]| w.app(|a| { a.follow_programs(&all.iter().map(|(n, s)| (*n, s.to_string())).collect::<Vec<_>>()); a.state.selected.clone() });
+    let name = own.to_uppercase();
+    assert_eq!(run(&[(5, "other.exe")]), "Rock");
+    assert_eq!(run(&[(5, "other.exe"), (7, &name)]), two);
+    // The first one ends, but there is a second one.
+    assert_eq!(run(&[(9, &name)]), two);
+    // What the user chooses meanwhile stays.
+    w.app(|a| a.activate("Rock"));
+    assert_eq!(run(&[(9, &name)]), "Rock");
+    w.app(|a| a.activate(&two));
+    assert_eq!(run(&[(5, "other.exe")]), "Rock");
+    // Nothing to go back to when the configuration was chosen before.
+    w.app(|a| a.activate(&two));
+    assert_eq!(run(&[(9, &name)]), two);
+    assert_eq!(run(&[]), two);
+
+    // Devices: only a change counts, also of microphones.
+    click_line(&w, K, FOR_DEVICE, "Rock");
+    click_line(&w, K, DEVICES, "Headphones");
+    w.press(K, ADD_DEVICE);
+    click_line(&w, K, FOR_DEVICE, &two);
+    click_line(&w, K, DEVICES, "Other microphone");
+    w.press(K, ADD_DEVICE);
+    assert_eq!(lines_of(&w, K, DEVICE_RULES), ["Headphones selection activates Rock".to_string(), format!("Other microphone selection activates {two}")]);
+    assert_eq!(devices(all(true, true)), two);
+    assert_eq!(devices(all(false, true)), "Rock");
+    assert_eq!(devices(all(false, false)), two);
+    w.app(|a| a.set_automatic(false));
+    assert_eq!(devices(all(true, false)), two);
+    assert_eq!(devices(all(false, false)), two);
+    w.app(|a| a.set_automatic(true));
+    // A device got another name, and an old rule has no number.
+    w.app(|a| { a.state.auto.devices[1].guid.clear(); a.state.store_automation(); });
+    let mut renamed = all(false, false);
+    renamed[1].name = "New headphones".into();
+    devices(renamed);
+    let rules = w.app(|a| a.state.auto.devices.clone());
+    assert_eq!((rules[0].name.as_str(), rules[1].guid.as_str()), ("New headphones", "{4}"));
+
+    // A line only goes after a question if the user wants one.
+    w.press(K, CONFIRM);
+    click_line(&w, K, PROGRAM_RULES, &format!("{own} activates {two}"));
+    assert_eq!(lines_of(&w, K, PROGRAM_RULES).len(), 1);
+    w.answer(&["yes"]);
+    click_line(&w, K, PROGRAM_RULES, &format!("{own} activates {two}"));
+    assert!(lines_of(&w, K, PROGRAM_RULES).is_empty());
+
+    // The settings of the sounds.
+    w.press(K, SOUNDS);
+    assert_eq!(w.app(|a| a.state.settings.string("General", "Automation Sound Hotkey Configuration")), "0");
+    w.pick(K, SOUNDS + 21, 4);
+    w.choose_in(K, SOUNDS + 21);
+    assert_eq!(w.app(|a| a.state.settings.string("General", "Automation Sound Device Sound")), "3");
+}
+
+#[test]
+fn the_message_about_loud_configurations() {
+    use crate::window::automation::automation_id::*;
+    let w = Window::open("gain");
+    w.app(|a| a.state.remember("General", "Automation Hide Message", "0"));
+    w.click(id::AUTOMATION);
+    let open = |kind| w.app(|a| a.panels.iter().any(|p| p.kind == kind));
+    assert!(open(Kind::AboutGain) && !open(Kind::Automation));
+    w.press(Kind::AboutGain, UNDERSTOOD);
+    close_window(&w, Kind::AboutGain, UNDERSTOOD);
+    assert!(!open(Kind::AboutGain) && open(Kind::Automation));
+    assert_eq!(w.app(|a| a.state.settings.string("General", "Automation Hide Message")), "1");
+}
+
+#[test]
+fn automation_has_room_in_every_language() {
+    use crate::window::{automation::automation_id::*, tabs::TABS};
+    let w = Window::open("automation room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); a.state.remember("General", "Automation Hide Message", "0"); });
+        w.click(id::AUTOMATION);
+        let mut look = |kind, id, name: &str| tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {name}: {t}")));
+        look(Kind::AboutGain, UNDERSTOOD, "message");
+        close_window(&w, Kind::AboutGain, UNDERSTOOD);
+        for tab in 1..6 {
+            if tab > 1 { w.press(Kind::Automation, TABS + tab); }
+            look(Kind::Automation, HELP, &format!("tab {tab}"));
+        }
+        w.press(Kind::Automation, TABS + 1);
+        w.press(Kind::Automation, SAVE_SET);
+        look(Kind::Set, SAVE, "set");
+        w.app(|a| a.close_panel(Kind::Automation));
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
+/// Another program that sends messages to the window with the known name.
+struct Remote(HWND);
+
+impl Remote {
+    fn ask(&self, group: u32, what: usize, value: isize) -> isize { win::send(self.0, WM_APP + group, what, value) }
+
+    fn name(&self, what: usize, number: usize, name: &str) -> isize {
+        let data: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let copy = COPYDATASTRUCT { dwData: number, cbData: data.len() as u32 * 2, lpData: data.as_ptr() as _ };
+        win::send(self.0, WM_COPYDATA, what, &copy as *const _ as isize)
+    }
+}
+
+#[test]
+fn other_programs_control_everything() {
+    let w = Window::open("control");
+    fs::write(w.dir.join("Rock.peace"), ini::encode(&w.read("Rock.peace").replacen("[General]", "[General]\r\nId=7", 1))).unwrap();
+    fs::write(w.dir.join("Evening.peaceset"), "[General]\r\nId=12\r\n[Always]\r\n").unwrap();
+    w.app(|a| a.state.list_presets());
+    let r = Remote(control::listen(w.h, windows::core::w!("Peace window messages, a test")));
+
+    // Configurations by name and by number.
+    assert_eq!((r.name(0, 0, "vocal"), r.name(0, 0, "No such"), r.name(0, 0, ""), r.name(9, 0, "x")), (1, -6, -10, -5));
+    assert_eq!(win::send(r.0, WM_COPYDATA, 0, 0), -7);
+    w.check("Vocal by name");
+    sends(&w, &w.expected("Vocal"));
+    assert_eq!((r.ask(2, 0, 7), r.ask(2, 0, 8), r.ask(2, 0, 0), r.ask(2, 5, 0)), (1, -6, -6, 7));
+    assert_eq!(w.app(|a| a.state.title()), "Rock");
+    sends(&w, &w.expected("Rock"));
+    assert_eq!((r.ask(2, 4, 30), r.ask(2, 3, 0), r.ask(2, 0, 30)), (1, 1, 1));
+    assert_eq!((r.name(3, 31, "Мой бас"), r.name(3, 0, r"..\bad"), r.ask(2, 0, 31)), (1, -6, 1));
+    assert!(w.read("Мой бас.peace").contains("Id=31") && !w.dir.parent().unwrap().join("bad.peace").exists());
+    assert_eq!((r.ask(2, 10, 31), r.ask(2, 20, 12), r.ask(2, 20, 13), r.ask(2, 99, 0)), (-7, 1, -6, -5));
+    w.app(|a| a.state.auto.keys.push(("Rock".into(), false)));
+    assert_eq!([13, 10, 13, 12, 12, 11, 13].map(|what| r.ask(2, what, 30)), [1, 1, 2, 1, 2, 1, 1]);
+
+    // The switch and the mute, with their answers.
+    assert_eq!([3, 0, 1, 3, 2, 3].map(|what| r.ask(3, what, 0)), [1, 2, 2, 2, 1, 1]);
+    assert_eq!([9, 7, 6, 6, 9, 8].map(|what| r.ask(5, what, 0)), [2, 2, 1, 2, 1, 2]);
+    assert!(w.app(|a| a.state.on && !a.state.muted));
+
+    // Values, also negative ones the way programs with 32 bits send them.
+    assert_eq!((r.ask(5, 0, -6), r.ask(5, 4, 0), r.ask(5, 3, 0xFFFF_FA24), r.ask(5, 5, 0)), (1, -6, 1, -7500));
+    assert_eq!((r.ask(21, 1, 2500), r.ask(21, 5, 0), r.ask(5, 5, 0)), (1, 2500, 2500));
+    assert_eq!((r.ask(5, 0, 900), r.ask(5, 4, 0)), (1, 30));
+    w.check("pre amplifying");
+    assert_eq!((r.ask(103, 1, 4500), r.ask(103, 2, -2), r.ask(103, 5, 0)), (1, 1, 2500));
+    assert_eq!((r.ask(103, 6, 440), r.ask(103, 7, 10), r.ask(103, 8, 0)), (1, 1, 450));
+    assert_eq!((r.ask(103, 9, 1410), r.ask(103, 11, 0)), (1, 1410));
+    assert_eq!([12, 13, 13, 14, 15].map(|what| r.ask(103, what, 0)), [2, 1, 2, 1, 1]);
+    assert_eq!((r.ask(103, 16, 3), r.ask(103, 16, 3), r.ask(103, 17, 0), r.ask(103, 16, 19)), (1, 2, 3, -7));
+    w.check("one slider");
+    let count = r.ask(22, 13, 0);
+    assert_eq!((r.ask(22, 14, 0), r.ask(22, 13, 0), r.ask(22, 15, 0), r.ask(22, 13, 0), r.ask(101 + count as u32, 0, 1)), (1, count + 1, 1, count, -6));
+    assert_eq!((r.ask(22, 0, 3), r.ask(22, 2, 1), r.ask(101, 4, 0), r.ask(22, 8, 1), r.ask(101, 17, 0)), (1, 1, 4, 1, 1));
+    assert_eq!([12, 10, 10, 11, 9].map(|what| r.ask(22, what, 0)), [1, 1, 2, 1, 2]);
+    w.check("all sliders");
+
+    // Speakers: which one is shown and what it is for.
+    assert_eq!((r.ask(20, 1, 0), r.ask(20, 0, 1), r.ask(20, 0, 99)), (1, 2, -6));
+    let targets = || w.app(|a| a.state.speaker().targets.clone());
+    assert_eq!((r.ask(20, 3, 0), r.ask(20, 8, 1), targets().as_str(), r.ask(20, 4, 1), targets().as_str()), (1, 1, "R", 1, "L R"));
+    assert_eq!((r.ask(20, 9, 0), r.ask(20, 3, 0), r.ask(20, 8, 0), r.ask(20, 4, 0), targets().as_str()), (1, 2, 1, 1, "all"));
+
+    // Effects.
+    assert_eq!((r.ask(6, 5, 3250), r.ask(6, 9, 0), r.ask(6, 6, -30), r.ask(6, 8, 0), r.ask(6, 10, 123), r.ask(6, 12, 0)), (1, 3250, 1, -20, 1, 125));
+    assert_eq!([39, 38, 38, 38, 36, 36, 39, 35, 39].map(|what| r.ask(6, what, 0)), [1, 2, 3, 1, 1, 2, 2, 1, 1]);
+    assert_eq!([30, 29, 29, 29, 28, 30].map(|what| r.ask(6, what, 0)), [1, 2, 3, 1, 1, 3]);
+    assert_eq!([3, 0, 0, 3, 2, 1].map(|what| r.ask(6, what, 0)), [2, 1, 2, 1, 2, 2]);
+
+    // The settings window stops everything but the way back.
+    assert_eq!((r.ask(0, 0, 0), r.ask(0, 3, 0), r.ask(0, 0, 0), r.ask(3, 3, 0), r.name(0, 0, "Vocal"), r.ask(0, 2, 0), r.ask(0, 2, 0)), (1, 1, 2, -2, -2, 1, 2));
+    assert_eq!([7, 4, 4, 7, 6, 11, 9, 8].map(|what| r.ask(1, what, 0)), [1, 1, 2, 2, 1, 1, 1, 1]);
+    assert_eq!((r.name(10, 0, "All devices"), r.name(10, 0, "No such device")), (1, -6));
+
+    // Nothing a program can send breaks anything. The device selector stays closed.
+    for group in (1..=7).chain(20..=22).chain([101, 118, 199]) {
+        for what in 0..60 {
+            for value in [-5, 0, 1, 3, 20_001, isize::MAX] { if (group, what) != (7, 1) { r.ask(group, what, value); } }
+        }
+        if !w.app(|a| a.small) { w.check(&format!("messages of group {group}")); }
+    }
+    assert_eq!(r.ask(0, 1, 0), 1);
+    assert!(with(w.h, |_| ()).is_none(), "still open");
+}
+
+#[test]
+fn the_control_file_chooses_a_configuration() {
+    let w = Window::open("wish");
+    let file = w.dir.join("Peace runtime control.ini");
+    let wish = |text: &str| {
+        fs::write(&file, text).unwrap();
+        w.app(|a| a.read_wish());
+        w.app(|a| a.state.title())
+    };
+    assert_eq!(wish("[General]\r\nSelected Configuration=Vocal\r\nShow Main GUI=0\r\n"), "Vocal");
+    assert!(!file.exists());
+    assert_eq!(wish("[General]\r\nSelected Configuration=Gone\r\n"), "Vocal");
+    assert!(!file.exists());
+    // Not finished yet.
+    assert_eq!(wish("[General]\r\n"), "Vocal");
+    assert!(file.exists());
 }

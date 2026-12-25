@@ -9,16 +9,16 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    core::{implement, Result, PCWSTR, PWSTR},
+    core::{implement, Interface, Result, PCWSTR, PWSTR},
     Win32::{
         Foundation::{HWND, PROPERTYKEY},
         Media::Audio::{
-            eMultimedia, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
+            eAll, eCapture, eMultimedia, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator, IMMEndpoint, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
             AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE, WAVEFORMATEX, DEVICE_STATE_ACTIVE, DEVICE_STATE_UNPLUGGED,
             Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl, IAudioMeterInformation},
         },
         System::Variant::VT_BLOB,
-        System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ},
+        System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, STGM_READ},
         UI::WindowsAndMessaging::WM_APP,
     },
 };
@@ -58,6 +58,8 @@ pub struct Device {
     pub rate: u32,
     /// Used by programs that do not ask for a certain device.
     pub default: bool,
+    /// A microphone or another input.
+    pub input: bool,
 }
 
 pub struct Audio {
@@ -125,7 +127,8 @@ impl IMMNotificationClient_Impl for Watcher_Impl {
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> { self.changed() }
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> { self.changed() }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
-        if flow == eRender && role == eMultimedia { let _ = self.commands.send(Command::DefaultDevice); }
+        let _ = flow;
+        if role == eMultimedia { let _ = self.commands.send(Command::DefaultDevice); }
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> { Ok(()) }
@@ -178,6 +181,19 @@ impl Drop for Endpoint {
     }
 }
 
+/// The level of the default device and of each of its channels, for other programs that ask.
+pub fn peaks() -> Option<(f32, Vec<f32>)> {
+    // SAFETY: COM calls on this thread; the list has as many places as the device has channels.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let meter: IAudioMeterInformation = devices.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?.Activate(CLSCTX_ALL, None).ok()?;
+        let mut all = vec![0f32; meter.GetMeteringChannelCount().ok()? as usize];
+        meter.GetChannelsPeakValues(&mut all).ok()?;
+        Some((meter.GetPeakValue().ok()?, all))
+    }
+}
+
 unsafe fn list_devices(devices: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
     const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 2 };
     const INTERFACE: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822), pid: 2 };
@@ -188,8 +204,8 @@ unsafe fn list_devices(devices: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
         CoTaskMemFree(Some(raw.0 as _));
         Ok(id)
     };
-    let default = devices.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| name_of(&d)).unwrap_or_default();
-    let all = devices.EnumAudioEndpoints(eRender, DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0))?;
+    let default = [eRender, eCapture].map(|flow| devices.GetDefaultAudioEndpoint(flow, eMultimedia).and_then(|d| name_of(&d)).unwrap_or_default());
+    let all = devices.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0))?;
     let mut list = Vec::new();
     for i in 0..all.GetCount()? {
         let device: IMMDevice = all.Item(i)?;
@@ -203,7 +219,8 @@ unsafe fn list_devices(devices: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
             let blob = v.Anonymous.blob;
             (v.vt == VT_BLOB && blob.cbSize as usize >= size_of::<WAVEFORMATEX>()).then(|| (blob.pBlobData as *const WAVEFORMATEX).read_unaligned().nSamplesPerSec)
         }).filter(|r| *r > 0).unwrap_or(48000);
-        list.push(Device { default: id == default, rate, guid, name: format!("{}, {}", read(&DESCRIPTION), read(&INTERFACE)) });
+        let input = device.cast::<IMMEndpoint>().and_then(|e| e.GetDataFlow()).is_ok_and(|flow| flow == eCapture);
+        list.push(Device { default: id == default[input as usize], input, rate, guid, name: format!("{}, {}", read(&DESCRIPTION), read(&INTERFACE)) });
     }
     Ok(list)
 }

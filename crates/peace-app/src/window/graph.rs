@@ -146,7 +146,7 @@ impl App {
     pub(super) fn playing(&self) -> (String, f64) {
         let devices = self.audio.devices.lock().unwrap();
         let guid = &self.state.config.device_guid;
-        let found = devices.iter().find(|d| if guid.is_empty() { d.default } else { d.guid == *guid });
+        let found = devices.iter().find(|d| if guid.is_empty() { d.default && !d.input } else { d.guid == *guid });
         found.map_or((String::new(), RATE), |d| (d.name.clone(), d.rate as f64))
     }
 

@@ -45,6 +45,17 @@ impl Ini {
         }
     }
 
+    /// The keys and values of a section.
+    pub fn section(&self, section: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.sections.iter().find(|(n, _)| same(n, section)).into_iter().flat_map(|(_, keys)| keys.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+    }
+
+    /// Puts other keys and values in place of a section.
+    pub fn replace(&mut self, section: &str, lines: &[(String, String)]) {
+        self.sections.retain(|(n, _)| !same(n, section));
+        if !lines.is_empty() { self.sections.push((section.into(), lines.to_vec())); }
+    }
+
     /// Every section, key and value.
     pub fn all(&self) -> impl Iterator<Item = (&str, &str, &str)> {
         self.sections.iter().flat_map(|(s, keys)| keys.iter().map(move |(k, v)| (s.as_str(), k.as_str(), v.as_str())))

@@ -18,6 +18,7 @@ mod osd;
 mod panel;
 mod password;
 mod picture;
+mod process;
 mod shortcut;
 mod skin;
 mod sound;

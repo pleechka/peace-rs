@@ -33,12 +33,15 @@ use windows::{
 
 pub mod autoeq;
 pub mod commands;
+pub mod control;
 pub mod effects;
 pub mod extras;
 pub mod graph;
 pub mod hearing;
 pub mod import;
 pub mod keys;
+pub mod automation;
+pub mod tabs;
 pub mod look;
 pub mod notes;
 pub mod settings;
@@ -74,6 +77,7 @@ const VOLUME_TIMER: usize = 5;
 const BALANCE_TIMER: usize = 6;
 const OSD_TIMER: usize = 7;
 const DAY_TIMER: usize = 8;
+const AUTOMATION_TIMER: usize = 9;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -128,6 +132,7 @@ pub struct App {
     /// The file in the import window.
     pub importing: Option<import::File>,
     pub hearing: Option<Box<hearing::Hearing>>,
+    pub automation: automation::Watching,
     /// Whether the open message is the one about the hearing test, not the one about the equalization.
     about_test: bool,
     /// Nothing may be heard, as in measurements and tests.
@@ -336,7 +341,7 @@ impl App {
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, about_test: false, quiet: options.demo || options.fps == 0.0,
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), about_test: false, quiet: options.demo || options.fps == 0.0,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -461,6 +466,15 @@ impl App {
         if self.spoken && i.class == Class::Button { return; }
         let picture = if i.id == id::ICON { Self::big_icon(self.color_shown).0 as isize } else { self.picture_of(i.id).map_or(0, |n| self.pictures.get(&n)) };
         if picture != 0 { win::send(h, set, IMAGE_BITMAP.0 as usize, picture); }
+    }
+
+    /// Another picture counts for a control now.
+    pub(super) fn renew_picture(&self, control: u16) {
+        let (Some(h), false) = (self.item(control), self.spoken) else { return };
+        let new = self.picture_of(control).map_or(0, |n| self.pictures.get(&n));
+        let old = win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, new);
+        // SAFETY: a copy that Windows made, which nobody else knows.
+        if old != 0 && !self.pictures.owns(old) { unsafe { let _ = DeleteObject(HGDIOBJ(old as _)); } }
     }
 
     /// After another choice of colours or another theme.
@@ -589,7 +603,7 @@ impl App {
             id::SPEAKER_TOGGLE => "speakertoggle", id::SPEAKER_ADD => "speakeradd", id::SPEAKER_CHANGE => "speakerchange", id::SPEAKER_REMOVE => "speakerremove",
             id::SPEAKER_COPY => "speakercopy", id::SPEAKER_PASTE => "speakerpaste", id::EFFECTS_ON | id::COMMANDS_ON => "changed", id::GRAPH => "graphshow", id::TEST => "headphones",
             id::MORE => "plus", id::LESS => "minus", id::NO_PEAK => "nopeak", id::PEAK => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
-            id::AUTOMATION => "robotoff", id::MIDI => "midioff",
+            id::AUTOMATION => self.automation_picture(), id::MIDI => "midioff",
             id::WIDE_LIST => if self.wide_list { "shortlist" } else { "largelist" },
             id::SMALL => if self.small { "maximize" } else { "minimize" },
             id::TRAY if self.small => "totray",
@@ -755,7 +769,7 @@ impl App {
     }
 
     pub fn fill_presets(&mut self) {
-        self.fill_list(id::PRESETS, self.state.presets.iter().map(|p| self.preset_line(p)).collect());
+        self.fill_list(id::PRESETS, self.state.presets.iter().map(|p| format!("{}{}", if self.state.auto.always.contains(p) { "+" } else { "" }, self.preset_line(p))).collect());
         self.select_preset();
         self.set_keys();
     }
@@ -855,6 +869,11 @@ impl App {
             WM_NOTIFY => return self.notify(l),
             RIGHT_CLICK if l != 0 => if let Some((i, _)) = band_of(w as u16) { self.open_slider(i) },
             RIGHT_CLICK => self.right_click(w as u16),
+            // SAFETY: only asks for the number of the control.
+            WM_CONTEXTMENU => match unsafe { GetDlgCtrlID(HWND(w as _)) } as u16 {
+                id::AUTOMATION => self.set_automatic(!self.state.automatic()),
+                _ => return None,
+            },
             NEWS => self.read_news(),
             WHEEL => self.wheel(w as u16, l),
             WM_TIMER if w == SAVE_TIMER => {
@@ -875,10 +894,14 @@ impl App {
                 self.volume = (w != usize::MAX).then_some((w as u32, l != 0));
                 self.fill_volume();
             }
-            audio::DEVICES => if w == 0 { self.audio.tell(Command::DefaultDevice) } else { self.fill_devices() },
+            audio::DEVICES => if w == 0 { self.audio.tell(Command::DefaultDevice) } else {
+                self.fill_devices();
+                self.follow_devices();
+            },
             audio::CLIP => self.clip(w != 0),
             audio::TASKBAR => if let Some(t) = &self.taskbar { unsafe { let _ = t.SetProgressValue(self.hwnd, w as u64, 100); } },
             WRITTEN => self.fill_message(),
+            control::WISH => self.read_wish(),
             form::CHOSEN => self.choose_filter(w),
             panel::EVENT => if let Some(e) = panel::Event::unpack(w, l) { self.panel_event(e) },
             panel::CLOSED => match panel::Kind::from(w) {
@@ -890,12 +913,14 @@ impl App {
                 }
                 Some(panel::Kind::Graph) => self.close_graph(),
                 Some(panel::Kind::Hearing) => self.close_hearing(),
+                Some(panel::Kind::AboutGain) => self.gain_understood(),
                 Some(kind) => self.close_panel(kind),
                 None => {}
             },
             TRAY => self.tray_message(l as u32),
             WM_COPYDATA => return Some(self.request(l) as isize),
             WM_TIMER if w == DAY_TIMER => self.day_passes(),
+            WM_TIMER if w == AUTOMATION_TIMER => self.automation_step(),
             WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
             WM_TIMER if matches!(w, VOLUME_TIMER | BALANCE_TIMER | OSD_TIMER) => self.small_window_ends(w),
             WM_HOTKEY => self.hotkey(w),
@@ -969,6 +994,7 @@ impl App {
     pub fn panel_key(&mut self, window: HWND, key: VIRTUAL_KEY) -> bool {
         if self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Graph) { return self.graph_key(key); }
         if self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Hearing) { return self.hearing_key(key); }
+        if self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Automation) { return self.automation_key(key); }
         let used = key == VK_DELETE && win::pressed(VK_CONTROL) && self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Translate);
         if used { self.delete_line(); }
         used
@@ -1251,7 +1277,9 @@ impl App {
             id::TEST => self.open_hearing(),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
-            } else if matches!(control, id::AUTOMATION | id::MIDI) {
+            } else if control == id::AUTOMATION {
+                self.open_automation();
+            } else if control == id::MIDI {
                 self.not_ported(control);
             },
         }
@@ -1272,6 +1300,10 @@ impl App {
         self.finish_edit();
         self.state.speaker = self.chosen_speakers().first().copied().unwrap_or(0);
         if self.chosen_speakers().is_empty() { self.fill_speakers(); }
+        self.show_speaker();
+    }
+
+    fn show_speaker(&mut self) {
         self.fill_speaker();
         self.fill_title();
         self.select_band(None);
@@ -1315,16 +1347,20 @@ impl App {
         let Some(h) = self.item(id::DEVICES) else { return };
         let index = win::send(h, CB_GETCURSEL, 0, 0);
         let devices = self.audio.devices.lock().unwrap().clone();
-        let c = &mut self.state.config;
         match usize::try_from(index - 1).ok().map(|i| devices.get(i)) {
-            None => (c.device, c.device_guid) = Default::default(),
-            Some(Some(d)) => (c.device, c.device_guid) = (d.name.clone(), d.guid.clone()),
+            None => self.use_device(String::new(), String::new()),
+            Some(Some(d)) => self.use_device(d.name.clone(), d.guid.clone()),
             Some(None) => return,
         }
-        crate::log::write(format_args!("Selected device {} {}", c.device, c.device_guid));
-        self.state.edited();
-        self.changed();
         self.check_device();
+    }
+
+    fn use_device(&mut self, name: String, guid: String) {
+        crate::log::write(format_args!("Selected device {name} {guid}"));
+        (self.state.config.device, self.state.config.device_guid) = (name, guid);
+        self.state.edited();
+        self.fill_devices();
+        self.changed();
     }
 
     fn filter_popup(&mut self, i: usize) {
@@ -1498,7 +1534,7 @@ impl App {
 
     fn after_file(&mut self, name: &str, result: std::io::Result<()>) {
         self.problem = result.err().map(|e| format!("{name}: {e}"));
-        self.fill_presets();
+        self.presets_changed();
         self.fill_message();
         self.fill_title();
     }
@@ -1524,6 +1560,7 @@ impl App {
         let result = store::recycle(&self.state.store.path(&name));
         self.state.list_presets();
         if result.is_ok() {
+            self.state.forget(&name);
             self.state.selected.clear();
             self.state.changed = false;
             self.state.save_current();
@@ -1707,6 +1744,7 @@ impl App {
         self.fill_detached();
         self.install_configurations();
         if self.state.store.live { let _ = self.keep_copies(); }
+        self.listen();
         // The commands were taken away at the end.
         if self.state.settings.number("General", "Empty on Leave", 0.0) == 1.0 { self.state.send(); }
     }
@@ -1835,7 +1873,7 @@ impl App {
             id::DELETE => t(261).into(),
             id::SHORTCUT => t(321).into(),
             id::EXPORT => t(301).into(),
-            id::AUTOMATION => t(350).into(),
+            id::AUTOMATION => format!("{}\r\n{}\r\n{}", t(350), t(351), self.automation_text()),
             id::MIDI => t(7952).into(),
             id::SETTINGS => self.texts.with(801, SHORT),
             id::HELP => "github.com/pleechka/peace-rs".into(),

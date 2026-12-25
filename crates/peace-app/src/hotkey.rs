@@ -5,6 +5,8 @@ use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::*};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Preset(String),
+    /// Several configurations at once.
+    Set(String),
     Mute,
     OnOff,
     ShowHide,

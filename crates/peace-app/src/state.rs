@@ -1,7 +1,7 @@
 //! What the window shows and what its buttons do, without any window code.
 use crate::{store::{self, Store, LAST}, writer::Writer};
 use std::collections::HashMap;
-use peace_core::{apo, edit, import::Part, ini::{self, Ini}, model::{Band, Config, Filter, Speaker, MAX_BANDS}, preset::{self, Limits}};
+use peace_core::{apo, automation::{Automation, Set}, edit, import::Part, ini::{self, Ini}, model::{Band, Config, Filter, Speaker, MAX_BANDS}, preset::{self, Limits}};
 
 pub struct State {
     pub store: Store,
@@ -30,6 +30,13 @@ pub struct State {
     writer: Writer,
     pub write_all: bool,
     pub snap: f64,
+    /// What is active besides the selected configuration, and what selects one by itself.
+    pub auto: Automation,
+    pub sets: Vec<(String, Set)>,
+    /// The set that was activated last.
+    pub set: String,
+    /// The commands of all configurations in `auto` that can be active besides the selected one.
+    beside: HashMap<String, String>,
 }
 
 impl State {
@@ -37,7 +44,7 @@ impl State {
         let limits = Limits::default();
         let mut state = State {
             settings: store.settings(), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), keys: HashMap::new(), selected: String::new(),
-            changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, trial: None, includes: None, write_all: false, snap: 0.1, store, limits, writer,
+            changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, trial: None, includes: None, write_all: false, snap: 0.1, auto: Automation::default(), sets: Vec::new(), set: String::new(), beside: HashMap::new(), store, limits, writer,
         };
         state.reload();
         state
@@ -54,10 +61,13 @@ impl State {
         self.changed = selected.ends_with('*');
         self.selected = selected.trim_end_matches('*').into();
         self.list_presets();
+        self.auto = Automation::read(&self.settings);
+        self.auto.retain(|p| self.store.path(p).exists());
         self.config = self.store.load(LAST, &self.limits).unwrap_or_else(|_| preset::read("", &self.limits));
         self.shown = self.config.bands_shown();
         self.speaker = 0;
         self.unsaved = false;
+        self.prepare();
     }
 
     /// Everything that is kept from the settings.
@@ -74,6 +84,74 @@ impl State {
         self.presets = self.store.presets();
         if self.settings.number("General", "Hide Non-deletables", 0.0) == 1.0 { self.presets.retain(|p| p != "Equalizer Default"); }
         self.keys = self.presets.iter().filter_map(|p| Some((p.clone(), self.store.key(p)?))).collect();
+        self.sets = self.store.sets();
+        self.prepare();
+    }
+
+    // ------------------------------------------------------------ automation
+
+    pub fn automatic(&self) -> bool { self.settings.number("General", "Automation", 1.0) == 1.0 }
+
+    /// Works out what the configurations beside the selected one do. Their files are only read here.
+    pub fn prepare(&mut self) {
+        let names: Vec<String> = self.auto.always.iter().chain(self.auto.keys.iter().map(|k| &k.0)).cloned().collect();
+        self.beside = names.into_iter().filter_map(|name| {
+            let c = self.store.load(&name, &self.limits).ok()?;
+            let commands = apo::build(&c, &self.device_of(&c), self.write_all);
+            Some((name, commands))
+        }).collect();
+    }
+
+    /// The commands in front of those of the selected configuration.
+    fn beside(&self) -> String {
+        if !self.automatic() { return String::new(); }
+        let once = self.settings.number("General", "Automation Same Configuration", 1.0) == 1.0;
+        let always = self.auto.always.iter().filter(|p| !(once && **p == self.selected));
+        let keys = self.auto.keys.iter().filter(|k| k.1).map(|k| &k.0);
+        always.chain(keys).filter_map(|p| self.beside.get(p)).map(|c| format!("{c}\r\n")).collect()
+    }
+
+    /// Whether a configuration has any effect beside the selected one.
+    pub fn does_something(&self, preset: &str) -> bool { self.beside.get(preset).is_some_and(|c| !c.trim().is_empty()) }
+
+    /// Stores what is automated and makes it count.
+    pub fn store_automation(&mut self) {
+        let allowed = self.allowed();
+        for (section, lines) in self.auto.sections() {
+            self.settings.replace(section, &lines);
+            if allowed { self.store.replace(section, &lines); }
+        }
+        self.prepare();
+        self.send();
+    }
+
+    pub fn save_set(&mut self, name: &str, set: &Set) -> std::io::Result<()> {
+        std::fs::write(self.store.set_path(name), ini::encode(&set.text()))?;
+        self.set = name.into();
+        self.sets = self.store.sets();
+        Ok(())
+    }
+
+    /// Changes the names of the configurations in all sets; without a new name they go.
+    fn change_sets(&mut self, from: &str, to: Option<&str>) {
+        for (name, set) in &mut self.sets {
+            let old = set.clone();
+            match to {
+                Some(to) => for p in set.presets.iter_mut().chain([&mut set.main]).filter(|p| *p == from) { *p = to.into(); },
+                None => {
+                    set.presets.retain(|p| p != from);
+                    if set.main == from { set.main.clear(); }
+                }
+            }
+            if *set != old { let _ = std::fs::write(self.store.set_path(name), ini::encode(&set.text())); }
+        }
+    }
+
+    /// A configuration was deleted.
+    pub fn forget(&mut self, preset: &str) {
+        self.change_sets(preset, None);
+        self.auto.retain(|p| p != preset);
+        self.store_automation();
     }
 
     pub fn set_key(&mut self, preset: &str, key: Option<&str>) {
@@ -108,7 +186,7 @@ impl State {
         let device = self.device();
         self.writer.output(if self.muted { apo::build_mute(&device) }
             else if !self.on { apo::build_off(&device) }
-            else { apo::build(&self.output(), &device, self.write_all) });
+            else { self.beside() + &apo::build(&self.output(), &device, self.write_all) });
     }
 
     /// Equalizer APO does nothing with an empty file.
@@ -117,8 +195,9 @@ impl State {
     }
 
     /// Equalizer APO looks for each word in the device's names and its GUID.
-    fn device(&self) -> String {
-        let c = &self.config;
+    fn device(&self) -> String { self.device_of(&self.config) }
+
+    fn device_of(&self, c: &Config) -> String {
         if c.device.trim().is_empty() { return String::new(); }
         let number = if self.settings.number("General", "Write Device GUID", 1.0) == 1.0 { c.device_guid.as_str() } else { "" };
         [&c.device.replace(',', ""), number].join(" ").trim().to_string()
@@ -237,7 +316,11 @@ impl State {
     pub fn rename(&mut self, from: &str, to: &str) -> std::io::Result<()> {
         if from != to && self.exists(to) && from.to_lowercase() != to.to_lowercase() { return Err(std::io::ErrorKind::AlreadyExists.into()); }
         std::fs::rename(self.store.path(from), self.store.path(to))?;
+        self.change_sets(from, Some(to));
+        let before = self.auto.clone();
+        self.auto.rename(from, to);
         self.list_presets();
+        if self.auto != before { self.store_automation(); }
         if self.selected == from {
             self.selected = to.into();
             self.save_current();
@@ -329,14 +412,16 @@ impl State {
         preset::read("", &self.limits)
     }
 
-    pub fn has_effects(&self) -> bool {
+    pub fn has_effects(&self) -> bool { self.effects_in(&self.config) }
+
+    pub fn effects_in(&self, c: &Config) -> bool {
         let empty = self.defaults();
-        let c = &self.config;
         c.effects != empty.effects || c.surround.on != 0.0 || c.upmix.on != 0.0 || c.midside.mid[1] != c.midside.side[1]
     }
 
-    pub fn has_commands(&self) -> bool {
-        let c = &self.config;
+    pub fn has_commands(&self) -> bool { Self::commands_in(&self.config) }
+
+    pub fn commands_in(c: &Config) -> bool {
         [&c.commands_before, &c.commands_after_device, &c.commands_after].iter().any(|s| !s.is_empty())
     }
 

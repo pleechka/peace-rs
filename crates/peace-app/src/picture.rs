@@ -10,7 +10,7 @@ macro_rules! images { ($($name:literal)*) => { &[$(($name, include_bytes!(concat
 static IMAGES: &[(&str, &[u8])] = images![
     "speakeron" "speakeroff" "preampshow" "preamphide" "arrowup" "arrowdown" "arrowleft" "arrowright" "plus" "minus" "largelist" "shortlist"
     "minimize" "maximize" "totray" "exit" "speakertoggle" "speakerchange" "speakeradd" "speakerremove" "speakercopy" "speakerpaste"
-    "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "changed" "play" "stop" "resetcontour"
+    "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "roboton" "robotworking" "arrowrightlarge" "midioff" "midion" "midionconnect" "headphones" "changed" "play" "stop" "resetcontour"
     "PK" "LPQ" "HPQ" "BP" "LS" "HS" "NO" "AP" "LSC" "HSC" "BWLP" "BWHP" "LRLP" "LRHP" "LSCQ" "HSCQ" "LSQ" "HSQ" "filteroff"
     "search" "searchup" "searchdown" "balance" "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
 ];
@@ -153,6 +153,14 @@ fn paint(dc: HDC, bitmap: HBITMAP, (x, y, w, h): (i32, i32, i32, i32), alpha: u8
         SelectObject(from, old);
         let _ = DeleteDC(from);
     }
+}
+
+/// Width and height of a bitmap; nothing for one that does not exist.
+pub fn size(bitmap: isize) -> (i32, i32) {
+    let mut b = BITMAP::default();
+    // SAFETY: the structure has the size that is given.
+    unsafe { GetObjectW(HGDIOBJ(bitmap as _), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as _)); }
+    (b.bmWidth, b.bmHeight)
 }
 
 /// Draws a bitmap in the middle of an area and says where its right end is.

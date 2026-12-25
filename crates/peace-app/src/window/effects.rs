@@ -153,12 +153,14 @@ impl App {
         if kind == Kind::Graph { self.graph_closed(); }
         if kind == Kind::AutoEq { self.autoeq_closed(); }
         if kind == Kind::Import { self.importing = None; }
+        if kind == Kind::Automation { self.automation_closed(); }
         let Some(i) = self.panels.iter().position(|p| p.kind == kind) else { return };
         let p = self.panels.remove(i);
         let r = win::window_rect(p.hwnd);
         if r.left > -32000 && self.answers.is_none() && !kind.name().is_empty() && self.state.settings.number("General", "Save Window Positions", 1.0) != 0.0 {
             for (axis, v) in [("X", r.left), ("Y", r.top)] { self.state.remember("General", &format!("Window {} {axis} Position", kind.name()), &v.to_string()); }
         }
+        if kind == Kind::Automation { self.watch_programs(); }
         if kind == Kind::Commands { self.commands_closed(); }
         if kind == Kind::Hearing { drop(p); return self.hearing_closed(); }
         if kind == Kind::Volume { self.volume_closed(p.hwnd); }
@@ -174,6 +176,8 @@ impl App {
             Kind::Predefined | Kind::Shortcut | Kind::Export => self.extras_event(e),
             Kind::TrayVolume | Kind::Volume | Kind::Balance => self.volume_event(e),
             Kind::Hotkey | Kind::Save => self.key_event(e),
+            Kind::Automation | Kind::Set => self.automation_event(e),
+            Kind::AboutGain => {}
             Kind::Settings | Kind::SliderKeys => self.settings_event(e),
             Kind::Look | Kind::Themes => self.look_event(e),
             Kind::Translate => self.translate_event(e),
