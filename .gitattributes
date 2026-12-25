@@ -1,3 +1,5 @@
 * text=auto eol=lf
 # Exact bytes matter in these files.
 /crates/peace-core/tests/fixtures/** -text
+# Peace reads and writes these with Windows line ends.
+*.peace -text
