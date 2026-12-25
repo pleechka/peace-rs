@@ -9,6 +9,7 @@ pub mod hearing;
 pub mod import;
 pub mod ini;
 pub mod model;
+pub mod midi;
 pub mod num;
 pub mod preset;
 pub mod rew;
