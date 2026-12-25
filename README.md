@@ -177,6 +177,6 @@ Found something that looks or sounds different from Peace? [Open an issue](https
 
 ## Credits and license
 
-Peace is the work of **Peter Verbeek** (P.E. Verbeek), including the design of the window, the pictures, the translations and the presets used here. Equalizer APO is by Jonas Thedering. Neither of them has anything to do with this port, so please don't send them bug reports about it. If Peace has been useful to you, [consider supporting it](https://sourceforge.net/projects/peace-equalizer-apo-extension/).
+Peace is the work of **Peter Verbeek** (P.E. Verbeek), including the design of the window, the pictures and the presets used here. The translations come with Peace too; most of the Russian texts are by I. Tikhonov. Equalizer APO is by Jonas Thedering. Neither of them has anything to do with this port, so please don't send them bug reports about it. If Peace has been useful to you, [consider supporting it](https://sourceforge.net/projects/peace-equalizer-apo-extension/).
 
 Licensed under the [GPLv2](LICENSE), like the original.

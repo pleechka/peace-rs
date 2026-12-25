@@ -40,7 +40,7 @@ pub mod id {
         FLATTEN DOWN UP LEFT RIGHT EXPAND COMPRESS SPEAKER_TOGGLE SPEAKERS SPEAKER_ADD SPEAKER_CHANGE SPEAKER_REMOVE SPEAKER_COPY SPEAKER_PASTE
         DEVICES CONFIGURATOR EFFECTS EFFECTS_ON COMMANDS COMMANDS_ON GRAPH TEST MORE LESS BAND_LEFT BAND_RIGHT PREDEFINED PRESETS
         METER NO_PEAK PEAK ANTICLIP ANTICLIP_LABEL VOLUME_METER MAIN_SPEAKER MAIN_MUTED VOLUME VOLUME_LABEL MUTED_LABEL TASKBAR TASKBAR_LABEL
-        SAVE HOTKEY RENAME DELETE SHORTCUT EXPORT AUTOMATION MIDI DONATE PAYPAL SETTINGS HELP TRAY DONE WIDE_LIST SMALL
+        SAVE HOTKEY RENAME DELETE SHORTCUT EXPORT AUTOMATION MIDI SETTINGS HELP TRAY DONE WIDE_LIST SMALL
         LABEL METER_LABEL BALANCE BALANCE_SLIDER BASS BASS_SLIDER TREBLE TREBLE_SLIDER
     }
     /// Controls of slider `n` have the numbers `BANDS + 8 * n + part`.
@@ -153,7 +153,12 @@ pub fn build(p: &Params) -> Layout {
     if p.small { return small(p, b); }
     let n = p.bands as i32;
     let shift = if p.wide_list { 10 + s.list_w } else { 0 };
-    let (left, preamp_slider, bands_x) = (5 + shift, 210 + shift, 80 + shift);
+    let (left, preamp_slider) = (5 + shift, 210 + shift);
+    // In a few languages the names of the rows are longer than Peace leaves space for.
+    let text_w = |text: &str| (p.width_of)(text, Font::Normal) - 8;
+    let gains = [format!("{} {} dB", t(36), p.gain), format!("{} 0 dB", t(36)), format!("{} -{} dB", t(36), p.gain)];
+    let longest = gains.iter().map(String::as_str).chain([33, 37, 38, 39].map(t)).map(text_w).max().unwrap_or(0);
+    let bands_x = shift + 80.max(longest + 2);
     let right_w = s.device_w.max(185);
     let least = 570 + s.list_w;
     let mut thumb = s.thumb;
@@ -201,10 +206,10 @@ pub fn build(p: &Params) -> Layout {
     }
     let below = top + 20 + s.slider;
     for (y, text) in [
-        (top + 3, t(33).to_string()), (top + 25, format!("{} {} dB", t(36), p.gain)), (top + 13 + s.slider / 2, format!("{} 0 dB", t(36))),
-        (top + s.slider - 1, format!("{} -{} dB", t(36), p.gain)), (below + 3, t(37).into()), (below + line + 3, t(38).into()), (below + 2 * line + 3, t(39).into()),
+        (top + 3, t(33).to_string()), (top + 25, gains[0].clone()), (top + 13 + s.slider / 2, gains[1].clone()),
+        (top + s.slider - 1, gains[2].clone()), (below + 3, t(37).into()), (below + line + 3, t(38).into()), (below + 2 * line + 3, t(39).into()),
     ] {
-        b.label(LABEL, left, y, 0, &text);
+        b.label(LABEL, left.min(bands_x - 1 - text_w(&text)), y, 0, &text);
     }
     b.picture(SPEAKER_ON, left + 148, 25, (19, 21), true);
     b.stretched(SPEAKER_OFF, left + 148, 25, (19, 19), false);
@@ -253,7 +258,7 @@ pub fn build(p: &Params) -> Layout {
     let (list_w, list_h) = (right_w - MINI.0 - 5, s.slider - MINI.1 - 4 * (BUTTON.1 + 4) - 38);
     let mut y = top + 20 + 2 * (BUTTON.1 + 5);
     let side = space + x + list_w + 5;
-    b.label(LABEL, x, y, 0, t(150));
+    b.add(LABEL, Class::Static, (x, y, (text_w(t(150)) + 8).min(side - x - 4), line), true, 0x4100, 0, Font::Normal, t(150));
     b.image(SPEAKER_TOGGLE, side, y, MINI, true, t(144));
     let step = if s.slider <= 250 { y += 15; 2 } else { y += 17; 5 } + MINI.1;
     b.add(SPEAKERS, Class::List, (x, y, list_w + space, list_h), true, 0x0021_0801, 0x200, Font::Normal, "");
@@ -325,11 +330,6 @@ pub fn build(p: &Params) -> Layout {
     }
     b.image(AUTOMATION, list_end, y + BUTTON.1 + 5, (24, 63), true, "");
     b.image(MIDI, list_end, y + BUTTON.1 + 74, (30, 17), true, t(7953));
-    let text = p.texts.with(530, "Peace");
-    let donate_w = (p.width_of)(&text, Font::Link);
-    let donate_x = list_end + MINI.0 + 40;
-    b.add(DONATE, Class::Static, (donate_x, height - 27, donate_w, 21), true, 0x100, 0, Font::Link, &text);
-    b.picture(PAYPAL, donate_x + donate_w + 5, height - 27, (103, 14), true);
     for (i, (id, text)) in [(SETTINGS, 800), (HELP, 750), (TRAY, 900), (DONE, 1000)].into_iter().enumerate() {
         b.button(id, width - BUTTON.0 - 10, height - (4 - i as i32) * (BUTTON.1 + margin), BUTTON, t(text));
     }
@@ -411,12 +411,22 @@ mod tests {
                     // The caption of the level may move, but not under a button.
                     let caption = l.items.iter().find(|i| i.id == id::METER_LABEL).unwrap();
                     assert!(!l.items.iter().any(|i| i.class == Class::Button && i.x < caption.x + caption.w && caption.x < i.x + i.w && i.y < caption.y + 13 && caption.y < i.y + i.h), "{language} {bands} {screen:?}");
+                    for a in &labels {
+                        let end = a.x + if a.style & 0x4003 != 0 { a.w } else { fonts.width(&a.text, a.font) };
+                        for c in l.items.iter().filter(|c| c.class != Class::Static && c.style & 0x1000_0000 != 0 && c.style & 0xF != 7) {
+                            let over = end - c.x;
+                            // A list is only that high while it is open, and the volume slider has an empty edge.
+                            let h = if c.class == Class::Combo { 21 } else { c.h };
+                            if c.id == id::VOLUME && a.x >= c.x + c.w - 1 { continue; }
+                            if over > 0 && a.x < c.x + c.w && a.y + 2 < c.y + h && c.y < a.y + 12 { let e = found.entry(format!("{language}: {:?} and control {}", a.text, c.id)).or_insert((-over, bands, bands, 0)); *e = (e.0.min(-over), e.1.min(bands), e.2.max(bands), e.3 + 1); }
+                        }
+                    }
                     for (n, a) in labels.iter().enumerate() {
                         for b in &labels[n + 1..] {
                             let (a, b) = if a.x <= b.x { (a, b) } else { (b, a) };
                             let centred = |i: &Item| i.style & 3 != 0;
                             if (a.y - b.y).abs() >= 11 || centred(a) || centred(b) { continue; }
-                            let gap = b.x - a.x - fonts.width(&a.text, a.font);
+                            let gap = b.x - a.x - if a.style & 0x4000 != 0 { a.w } else { fonts.width(&a.text, a.font) };
                             if gap < 5 { let e = found.entry(format!("{language}: {:?} and {:?}", a.text, b.text)).or_insert((gap, bands, bands, 0)); *e = (e.0.min(gap), e.1.min(bands), e.2.max(bands), e.3 + 1); }
                         }
                     }

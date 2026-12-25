@@ -45,7 +45,6 @@ pub const TITLE: &str = concat!("Peter's Equalizer APO Configuration Extension (
 const SHORT: &str = "Peace-rs";
 pub const CLASS: PCWSTR = w!("PeaceRs");
 const HOME: PCWSTR = w!("https://github.com/pleechka/peace-rs#readme");
-const PEACE: PCWSTR = w!("https://sourceforge.net/projects/peace-equalizer-apo-extension/");
 
 /// Messages the window sends to itself.
 const TRAY: u32 = WM_APP + 6;
@@ -224,17 +223,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         // Answered without the App, which is busy when it changes a label itself.
         WM_CTLCOLORSTATIC => {
             let id = GetDlgCtrlID(HWND(l.0 as _)) as u16;
-            let color = match id { id::DONATE => Some(0x00FF_915B), id::ERROR => Some(0x0000_00FF), _ => None };
+            let color = (id == id::ERROR).then_some(0x0000_00FF);
             if let Some(color) = color {
                 let dc = HDC(w.0 as _);
                 SetTextColor(dc, COLORREF(color));
                 SetBkColor(dc, COLORREF(GetSysColor(COLOR_BTNFACE)));
                 return LRESULT(GetSysColorBrush(COLOR_BTNFACE).0 as isize);
             }
-        }
-        WM_SETCURSOR if matches!(GetDlgCtrlID(HWND(w.0 as _)) as u16, id::DONATE | id::PAYPAL) => {
-            SetCursor(LoadCursorW(None, IDC_HAND).ok());
-            return LRESULT(1);
         }
         WM_DESTROY => {
             let app = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *mut RefCell<App>;
@@ -479,7 +474,7 @@ impl App {
             id::SPEAKER_TOGGLE => "speakertoggle", id::SPEAKER_ADD => "speakeradd", id::SPEAKER_CHANGE => "speakerchange", id::SPEAKER_REMOVE => "speakerremove",
             id::SPEAKER_COPY => "speakercopy", id::SPEAKER_PASTE => "speakerpaste", id::EFFECTS_ON | id::COMMANDS_ON => "changed", id::GRAPH => "graphshow", id::TEST => "headphones",
             id::MORE => "plus", id::LESS => "minus", id::NO_PEAK => "nopeak", id::PEAK => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
-            id::AUTOMATION => "robotoff", id::MIDI => "midioff", id::PAYPAL => "paypalcreditcards",
+            id::AUTOMATION => "robotoff", id::MIDI => "midioff",
             id::WIDE_LIST => if self.wide_list { "shortlist" } else { "largelist" },
             id::SMALL => if self.small { "maximize" } else { "minimize" },
             id::TRAY if self.small => "totray",
@@ -1103,7 +1098,6 @@ impl App {
             id::TRAY => self.hide(),
             id::DONE => self.close(),
             id::HELP => self.open(HOME),
-            id::DONATE | id::PAYPAL => self.open(PEACE),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
             } else if matches!(control, id::TEST | id::AUTOEQ | id::SETTINGS | id::AUTOMATION | id::MIDI) {
@@ -1681,7 +1675,6 @@ impl App {
             id::EXPORT => t(301).into(),
             id::AUTOMATION => t(350).into(),
             id::MIDI => t(7952).into(),
-            id::DONATE | id::PAYPAL => t(531).into(),
             id::SETTINGS => self.texts.with(801, SHORT),
             id::HELP => "github.com/pleechka/peace-rs".into(),
             id::TRAY => t(901).into(),

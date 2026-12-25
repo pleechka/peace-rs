@@ -583,7 +583,9 @@ fn the_window_is_the_one_of_peace() {
     }).collect());
     let size = win::client(w.h);
     let mut missing = Vec::new();
-    for line in include_str!("../tests/fixtures/peace-window.tsv").lines().filter(|l| !l.starts_with('#')) {
+    // Left out on purpose: the link for donations and the pictures beside it.
+    let left_out = |l: &str| l.ends_with("с помощью пожертвования") || l.starts_with("static\t557\t618\t103\t14");
+    for line in include_str!("../tests/fixtures/peace-window.tsv").lines().filter(|l| !l.starts_with('#') && !left_out(l)) {
         let v: Vec<&str> = line.split('\t').collect();
         let p: Vec<i32> = v[1..5].iter().map(|n| n.parse().unwrap()).collect();
         if v[0] == "window" {
@@ -591,9 +593,11 @@ fn the_window_is_the_one_of_peace() {
             continue;
         }
         // The version of Windows decides the width of texts and of the small arrows.
-        // The caption of the level is moved on purpose: in Peace it touches the "50%" behind it.
-        let moved = if line.ends_with("Индикатор пиковых значений") { 12 } else { 2 };
-        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= moved && (q[2] - p[2]).abs() <= 4;
+        // Two texts are moved on purpose: in Peace one touches the "50%" behind it, the other runs under a slider.
+        let moved = if line.ends_with("Индикатор пиковых значений") { 12 } else if line.ends_with("Уровень -30 dB") { 4 } else { 2 };
+        // The translator is thanked in the README instead of the first line of the window.
+        let shorter = line.contains("Пользовательский интерфейс");
+        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= moved && ((q[2] - p[2]).abs() <= 4 || shorter && q[2] < p[2]);
         match ours.iter().position(|(class, q)| class == v[0] && same(q)) {
             Some(i) => { ours.swap_remove(i); }
             None => missing.push(line),

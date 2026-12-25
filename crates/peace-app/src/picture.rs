@@ -9,7 +9,7 @@ macro_rules! images { ($($name:literal)*) => { &[$(($name, include_bytes!(concat
 static IMAGES: &[(&str, &[u8])] = images![
     "speakeron" "speakeroff" "preampshow" "preamphide" "arrowup" "arrowdown" "arrowleft" "arrowright" "plus" "minus" "largelist" "shortlist"
     "minimize" "maximize" "totray" "exit" "speakertoggle" "speakerchange" "speakeradd" "speakerremove" "speakercopy" "speakerpaste"
-    "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "paypalcreditcards" "changed"
+    "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "changed"
     "PK" "LPQ" "HPQ" "BP" "LS" "HS" "NO" "AP" "LSC" "HSC" "BWLP" "BWHP" "LRLP" "LRHP" "LSCQ" "HSCQ" "LSQ" "HSQ" "filteroff"
     "balance" "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
 ];
