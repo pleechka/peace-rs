@@ -150,6 +150,7 @@ impl App {
         if self.panel(kind).is_none() { return; }
         if kind == Kind::Translate { self.translation_closed(); }
         if kind == Kind::NewVersion { self.stop_download(); }
+        if kind == Kind::Graph { self.graph_closed(); }
         let Some(i) = self.panels.iter().position(|p| p.kind == kind) else { return };
         let p = self.panels.remove(i);
         let r = win::window_rect(p.hwnd);
@@ -173,6 +174,7 @@ impl App {
             Kind::Settings | Kind::SliderKeys => self.settings_event(e),
             Kind::Look | Kind::Themes => self.look_event(e),
             Kind::Translate => self.translate_event(e),
+            Kind::Graph | Kind::GraphSettings | Kind::GraphSelect | Kind::GraphSave => self.graph_event(e),
             Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider => self.notes_event(e),
         }
     }

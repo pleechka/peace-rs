@@ -13,6 +13,8 @@ use windows::{
 
 pub const CLASS: PCWSTR = w!("PeaceRsPanel");
 const OWNER: PCWSTR = w!("Owner");
+/// The smallest inner size, if the texts need more than `Kind::smallest`.
+const LEAST: PCWSTR = w!("Least");
 /// To the main window: `Event` packed into both values.
 pub const EVENT: u32 = WM_APP + 20;
 /// To the main window: the panel of this kind wants to close.
@@ -37,10 +39,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave }
 
 impl Kind {
-    const ALL: [Kind; 24] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate];
+    const ALL: [Kind; 28] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -49,21 +51,21 @@ impl Kind {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
             Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
-            Kind::Translate => "Translation",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider => "",
+            Kind::Translate => "Translation", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave => "",
         }
     }
     /// All windows whose place is remembered.
     pub fn names() -> impl Iterator<Item = &'static str> { Self::ALL.into_iter().map(Kind::name).filter(|n| !n.is_empty()) }
     /// Disappears when something else is clicked.
-    fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider) }
+    fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider | Kind::GraphSelect) }
     /// Appears beside the mouse instead of in the middle.
-    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion) }
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
     pub fn smallest(self) -> Option<(i32, i32)> {
-        match self { Kind::Commands => Some((5 + 6 * 93 + 150, 450)), _ => None }
+        match self { Kind::Commands => Some((5 + 6 * 93 + 150, 450)), Kind::Graph => Some((600, 250)), _ => None }
     }
 }
 
@@ -105,7 +107,7 @@ impl Panel {
     pub fn new(owner: HWND, fonts: Rc<Fonts>, s: Setup) -> Panel {
         win::register(CLASS, Some(procedure), s.icon);
         let style = match s.kind {
-            Kind::Predefined | Kind::Balance | Kind::Slider => WS_POPUP | WS_DLGFRAME,
+            Kind::Predefined | Kind::Balance | Kind::Slider | Kind::GraphSelect => WS_POPUP | WS_DLGFRAME,
             Kind::TrayVolume => WS_POPUP | WS_BORDER,
             Kind::Volume => WS_POPUP | WS_THICKFRAME,
             k => WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if k.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) },
@@ -129,6 +131,12 @@ impl Panel {
             win::send(tips, TTM_SETMAXTIPWIDTH, 0, 1000);
             Panel { kind: s.kind, hwnd, tips, fonts, icons: Default::default(), shown: Default::default() }
         }
+    }
+
+    /// Never lets the inner part get smaller than this.
+    pub fn at_least(&self, (w, h): (i32, i32)) {
+        // SAFETY: plain window call; the value is no pointer.
+        unsafe { let _ = SetPropW(self.hwnd, LEAST, Some(HANDLE((w as usize | (h as usize) << 16) as _))); }
     }
 
     /// Another width of the inner part; the middle stays where it is.
@@ -240,6 +248,13 @@ impl Panel {
         let h = self.add(id, win::STATIC, (x, y, 24, 24), 0x103, 0, Font::Normal, "", "");
         win::send(h, STM_SETICON, icon.0.0 as usize, 0);
         self.icons.borrow_mut().push(icon);
+    }
+    /// Little arrows that count up and down in a field.
+    pub fn spin(&self, id: u16, field: u16, sideways: bool, (low, high): (i32, i32)) {
+        let style = UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS | if sideways { UDS_HORZ } else { 0 };
+        let h = self.add(id, UPDOWN_CLASSW, (0, 0, 0, 0), style, 0, Font::Normal, "", "");
+        win::send(h, UDM_SETBUDDY, self.item(field).0 as usize, 0);
+        win::send(h, UDM_SETRANGE32, low as usize, high as isize);
     }
     pub fn place(&self, id: u16, (x, y, w, h): Area) {
         // SAFETY: plain window call.
@@ -440,7 +455,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             info.ptMinTrackSize = if upright { POINT { x: short + fw, y: long + fh } } else { POINT { x: long + fw, y: short + fh } };
             if upright { info.ptMaxTrackSize.x = short + fw } else { info.ptMaxTrackSize.y = short + fh }
         }
-        WM_GETMINMAXINFO => if let Some((w, height)) = Kind::from(kind).and_then(Kind::smallest) {
+        WM_GETMINMAXINFO => if let Some((w, height)) = Some(GetPropW(h, LEAST).0 as usize).filter(|v| *v != 0).map(|v| ((v & 0xFFFF) as i32, (v >> 16) as i32)).or(Kind::from(kind).and_then(Kind::smallest)) {
             let (_, _, fw, fh) = win::frame(WINDOW_STYLE(win::style(h)), WINDOW_EX_STYLE(0));
             (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w + fw, y: height + fh };
         },
@@ -462,7 +477,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             return LRESULT(1);
         }
         WM_NCDESTROY => {
-            let _ = RemovePropW(h, OWNER);
+            for name in [OWNER, LEAST] { let _ = RemovePropW(h, name); }
             return DefWindowProcW(h, msg, w, l);
         }
         WM_CLOSE => win::post(owner, CLOSED, kind, 0),

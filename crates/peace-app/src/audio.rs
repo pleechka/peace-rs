@@ -14,9 +14,10 @@ use windows::{
         Foundation::{HWND, PROPERTYKEY},
         Media::Audio::{
             eMultimedia, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
-            AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE, DEVICE_STATE_ACTIVE, DEVICE_STATE_UNPLUGGED,
+            AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE, WAVEFORMATEX, DEVICE_STATE_ACTIVE, DEVICE_STATE_UNPLUGGED,
             Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl, IAudioMeterInformation},
         },
+        System::Variant::VT_BLOB,
         System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ},
         UI::WindowsAndMessaging::WM_APP,
     },
@@ -53,6 +54,10 @@ pub struct Device {
     pub guid: String,
     /// "Name, connection" as shown in the list.
     pub name: String,
+    /// Samples a second.
+    pub rate: u32,
+    /// Used by programs that do not ask for a certain device.
+    pub default: bool,
 }
 
 pub struct Audio {
@@ -176,17 +181,29 @@ impl Drop for Endpoint {
 unsafe fn list_devices(devices: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
     const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 2 };
     const INTERFACE: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822), pid: 2 };
+    const FORMAT: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xf19f064d_082c_4e27_bc73_6882a1bb8e4c), pid: 0 };
+    let name_of = |device: &IMMDevice| -> Result<String> {
+        let raw: PWSTR = device.GetId()?;
+        let id = String::from_utf16_lossy(raw.as_wide());
+        CoTaskMemFree(Some(raw.0 as _));
+        Ok(id)
+    };
+    let default = devices.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| name_of(&d)).unwrap_or_default();
     let all = devices.EnumAudioEndpoints(eRender, DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0))?;
     let mut list = Vec::new();
     for i in 0..all.GetCount()? {
         let device: IMMDevice = all.Item(i)?;
-        let raw: PWSTR = device.GetId()?;
-        let id = String::from_utf16_lossy(raw.as_wide());
-        CoTaskMemFree(Some(raw.0 as _));
+        let id = name_of(&device)?;
         let guid = id.split_once("}.").map_or(id.as_str(), |s| s.1).to_string();
         let properties = device.OpenPropertyStore(STGM_READ)?;
         let read = |key: &PROPERTYKEY| properties.GetValue(key).map(|v| v.to_string().trim().to_string()).unwrap_or_default();
-        list.push(Device { guid, name: format!("{}, {}", read(&DESCRIPTION), read(&INTERFACE)) });
+        // The format Windows mixes in, a WAVEFORMATEX.
+        let rate = properties.GetValue(&FORMAT).ok().and_then(|v| {
+            let v = &v.Anonymous.Anonymous;
+            let blob = v.Anonymous.blob;
+            (v.vt == VT_BLOB && blob.cbSize as usize >= size_of::<WAVEFORMATEX>()).then(|| (blob.pBlobData as *const WAVEFORMATEX).read_unaligned().nSamplesPerSec)
+        }).filter(|r| *r > 0).unwrap_or(48000);
+        list.push(Device { default: id == default, rate, guid, name: format!("{}, {}", read(&DESCRIPTION), read(&INTERFACE)) });
     }
     Ok(list)
 }

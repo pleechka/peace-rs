@@ -6,7 +6,6 @@ use crate::{
     start::Show,
     audio::{self, Audio, Command},
     form::{self, Form},
-    graph::{self, Curve},
     lang::Texts,
     layout::{self, id::{self, band, band_of}, Class, Font, Item, Layout, Params, Sizes},
     editor::Editor,
@@ -19,7 +18,7 @@ use crate::{
     win::{self, Fonts},
     writer::Writer,
 };
-use peace_core::{dsp, edit, model::{Filter, MAX_BANDS, MIN_BANDS}, num};
+use peace_core::{edit, model::{Filter, MAX_BANDS, MIN_BANDS}, num};
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 use windows::{
     core::{w, HSTRING, PCWSTR, PWSTR},
@@ -35,6 +34,7 @@ use windows::{
 pub mod commands;
 pub mod effects;
 pub mod extras;
+pub mod graph;
 pub mod keys;
 pub mod look;
 pub mod notes;
@@ -44,7 +44,7 @@ pub mod tray;
 pub mod volume;
 use tray::Tray;
 
-/// The curve is calculated for this sample rate.
+/// The sample rate of a device that is not known.
 const RATE: f64 = 48000.0;
 pub const TITLE: &str = concat!("Peter's Equalizer APO Configuration Extension (Peace-rs) ", env!("CARGO_PKG_VERSION"));
 const SHORT: &str = "Peace-rs";
@@ -137,7 +137,7 @@ pub struct App {
     shape: (f64, f64, f64),
     confirm: i32,
     esc_to_tray: bool,
-    graph: HWND,
+    pub graph: graph::Graph,
     tray: Option<Tray>,
     pub hotkeys: Hotkeys,
     /// The slider a key moved last.
@@ -171,6 +171,7 @@ pub struct App {
 pub fn create(options: Options) -> HWND {
     let icon = Icon::new("red", 32);
     level::register();
+    crate::graph::register();
     win::register(CLASS, Some(procedure), icon.0);
     // SAFETY: plain window calls. The window owns the App until it is destroyed.
     unsafe {
@@ -208,7 +209,7 @@ pub fn run(mut options: Options) -> bool {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
         }
-        if !quiet && asks != Some(true) { with(hwnd, |a| a.start_checks()); }
+        if !quiet && asks != Some(true) { with(hwnd, |a| { if !hidden { a.graph_at_start(); } a.start_checks(); }); }
         if let Some(length) = measured {
             measure::start();
             SetTimer(Some(hwnd), MEASURE_TIMER, 500, None);
@@ -274,6 +275,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         _ => {}
     }
+    if msg == WM_CTLCOLOREDIT {
+        if let Some(color) = graph::marked(GetDlgCtrlID(HWND(l.0 as _)) as u16) {
+            SetTextColor(HDC(w.0 as _), skin::rgb(0xFF_FFFF));
+            SetBkColor(HDC(w.0 as _), skin::rgb(color));
+            return LRESULT(skin::look().brush(color).0 as isize);
+        }
+    }
     if let Some(r) = skin::message(h, msg, w, l, 0..0, layout::flat) { return r; }
     let done = with(h, |app| app.message(msg, w.0, l.0)).flatten();
     after(h);
@@ -320,7 +328,7 @@ impl App {
             sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(),
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
-            graph: HWND::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
+            graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
             // SAFETY: a constant name.
             taskbar_message: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, quit: false, measure: options.measure.map(|(t, f)| (t, f, Vec::new())), answers: None,
             problem, state, texts,
@@ -455,7 +463,7 @@ impl App {
         // SAFETY: no control shows these any more.
         for b in BIG_ICONS.take().into_values() { unsafe { let _ = DeleteObject(HGDIOBJ(b as _)); } }
         let icon = std::mem::replace(&mut self.icon, Icon::new("red", 32));
-        for h in self.panels.iter().map(|p| p.hwnd).chain([self.graph]).filter(|h| !h.is_invalid()) { self.show_icon(h, &self.icon); }
+        for h in self.panels.iter().map(|p| p.hwnd) { self.show_icon(h, &self.icon); }
         self.keep_icon(icon);
         (self.color_shown, self.osd) = ("", None);
         self.fill_icon();
@@ -477,7 +485,9 @@ impl App {
             }
             look.dress_all(h);
         }
-        if !self.graph.is_invalid() { look.dress_all(self.graph); }
+        self.read_graph();
+        self.fill_graph();
+        self.update_graph();
     }
 
     fn set_up_slider(&self, h: HWND, control: u16, thumb: i32) {
@@ -781,20 +791,6 @@ impl App {
         win::send(h, CB_SETCURSEL, index, 0);
     }
 
-    fn curve(&self) -> (String, Curve) {
-        const POINTS: usize = 500;
-        let s = self.state.speaker();
-        let places: Vec<f64> = (0..POINTS).map(|i| graph::frequency(i, POINTS)).collect();
-        let note = if self.state.on { String::new() } else { self.texts.get(3403).into() };
-        (format!("{} - {} {}", self.texts.get(3400), self.texts.get(3402), s.name), Curve { gains: dsp::response(s, &places, RATE), limit: 15.0, note })
-    }
-
-    fn update_graph(&self) {
-        if self.graph.is_invalid() { return; }
-        let (title, curve) = self.curve();
-        graph::update(self.graph, &title, curve);
-    }
-
     /// After every change of a value.
     fn changed(&mut self) {
         self.fill_commands(false);
@@ -881,10 +877,10 @@ impl App {
                     self.close_panel(panel::Kind::Mode);
                     self.quit = true;
                 }
+                Some(panel::Kind::Graph) => self.close_graph(),
                 Some(kind) => self.close_panel(kind),
                 None => {}
             },
-            graph::CLOSED => self.graph = HWND::default(),
             TRAY => self.tray_message(l as u32),
             WM_COPYDATA => return Some(self.request(l) as isize),
             WM_TIMER if w == DAY_TIMER => self.day_passes(),
@@ -958,7 +954,8 @@ impl App {
     }
 
     /// Keys in the other windows.
-    fn panel_key(&mut self, window: HWND, key: VIRTUAL_KEY) -> bool {
+    pub fn panel_key(&mut self, window: HWND, key: VIRTUAL_KEY) -> bool {
+        if self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Graph) { return self.graph_key(key); }
         let used = key == VK_DELETE && win::pressed(VK_CONTROL) && self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Translate);
         if used { self.delete_line(); }
         used
@@ -1342,12 +1339,6 @@ impl App {
         if choice < Filter::ALL.len() { b.set_filter(Filter::ALL[choice]) } else { b.disabled = true }
         self.state.edited();
         self.after_band(i);
-    }
-
-    fn toggle_graph(&mut self) {
-        if !self.graph.is_invalid() { return win::post(self.graph, WM_CLOSE, 0, 0); }
-        let (title, curve) = self.curve();
-        self.graph = graph::open(self.hwnd, &title, &self.fonts, self.icon.0, curve);
     }
 
     fn configurator(&mut self) {

@@ -1435,7 +1435,8 @@ fn tight_texts(panel: HWND, fonts: &win::Fonts) -> Vec<String> {
     let shown: Vec<(RECT, String, i32)> = win::children(panel).into_iter().filter(|h| win::style(*h) & WS_VISIBLE.0 != 0).filter_map(|h| {
         let (r, kind) = (win::area_in(panel, h), win::style(h) & 0xF);
         let class = crate::skin::class(h);
-        if class == "Button" && kind == 7 { return None; }
+        // Little arrows overlap the border of their field.
+        if class == "Button" && kind == 7 || class == "msctls_updown32" { return None; }
         // Buttons with a picture only have a text for screen readers.
         let text = if matches!(class.as_str(), "Button" | "Static") && !(class == "Button" && win::style(h) & 0x80 != 0) { win::text(h) } else { String::new() };
         let own = text.lines().map(|l| fonts.width(l, crate::layout::Font::Normal)).max().unwrap_or(0) + if class == "Button" && matches!(kind, 3 | 9) { 16 } else { 0 };
@@ -1731,6 +1732,243 @@ fn small_windows_have_room_in_every_language() {
             a.open_translate();
         });
         for (kind, id) in [(Kind::Mode, EASY), (Kind::Updated, HIDE), (Kind::NotInstalled, HIDE), (Kind::NewVersion, HIDE), (Kind::Slider, TIPS), (Kind::Translate, 101)] {
+            tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
+            w.app(|a| a.close_panel(kind));
+        }
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
+/// The mouse over the graph, in its own coordinates.
+fn at((x, y): (i32, i32)) -> isize { (y as i16 as u16 as isize) << 16 | x as i16 as u16 as isize }
+
+impl Window {
+    fn plot(&self) -> HWND { self.part(Kind::Graph, crate::window::graph::graph_id::PLOT) }
+    fn dot(&self, band: usize) -> (i32, i32) { crate::graph::dot(self.plot(), band) }
+    fn mouse(&self, msg: u32, w: usize, p: (i32, i32)) { win::send(self.plot(), msg, w, at(p)); self.pump(); }
+    fn drag(&self, from: (i32, i32), to: (i32, i32)) {
+        self.mouse(WM_LBUTTONDOWN, 1, from);
+        self.mouse(WM_MOUSEMOVE, 1, ((from.0 + to.0) / 2, (from.1 + to.1) / 2));
+        self.mouse(WM_MOUSEMOVE, 1, to);
+        self.mouse(WM_LBUTTONUP, 0, to);
+    }
+    fn band(&self, i: usize) -> peace_core::model::Band { self.app(|a| a.state.speaker().bands[i]) }
+    fn graph_key(&self, key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+        self.app(|a| { let h = a.panels.iter().find(|p| p.kind == Kind::Graph).unwrap().hwnd; a.panel_key(h, key) })
+    }
+}
+
+#[test]
+fn the_graph_moves_filters() {
+    use crate::{graph::{FREQUENCIES, GAINS, PREAMP}, window::graph::graph_id::*};
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let mut w = Window::open("graph");
+    let ini = w.dir.join("peace.ini");
+    w.click(id::GRAPH);
+    assert_eq!(stored(&ini, "General", "Graph Show").as_deref(), Some("1"));
+    // Without the two switches there are no dots.
+    let nobody = w.dot(3);
+    w.mouse(WM_LBUTTONDOWN, 1, nobody);
+    w.mouse(WM_LBUTTONUP, 0, nobody);
+    assert!(w.app(|a| a.graph.chosen.is_empty()));
+    w.press(Kind::Graph, SWITCHES + GAINS as u16);
+    assert_eq!(stored(&ini, "GUI graph", "Adjust Gains").as_deref(), Some("1"));
+    // Up by 2 dB; the frequency stays.
+    let (before, from) = (w.band(3), w.dot(3));
+    let height = w.app(|a| crate::graph::frame(a.plot().unwrap()).unwrap().size().1 / a.state.limits.gain);
+    w.drag(from, (from.0 + 40, from.1 - height.round() as i32));
+    let after = w.band(3);
+    // A pixel is a little more than 0.1 dB.
+    assert!((after.gain - before.gain - 2.0).abs() < 0.15 && after.freq == before.freq, "{} {}", before.gain, after.gain);
+    assert!(w.app(|a| a.graph.chosen.iter().copied().eq([3]) && a.selected_band == Some(3)));
+    // The fields of the main window have the colour of the dot.
+    assert_eq!((crate::window::graph::marked(band(3, id::GAIN)), crate::window::graph::marked(band(3, id::FREQ)), crate::window::graph::marked(0)), (Some(0xA0A000), None, None));
+    w.check("dragging a dot");
+    // Two at once, now with frequencies.
+    w.press(Kind::Graph, SWITCHES + FREQUENCIES as u16);
+    let (a, b) = (w.band(3), w.band(5));
+    let from = w.dot(5);
+    w.drag(from, (from.0 + 30, from.1));
+    let (a2, b2) = (w.band(3), w.band(5));
+    assert!(a2.freq > a.freq && b2.freq > b.freq && (a2.gain, b2.gain) == (a.gain, b.gain));
+    assert!((a2.freq / a.freq - b2.freq / b.freq).abs() < 0.03, "{} {}", a2.freq / a.freq, b2.freq / b.freq);
+    // A click takes one of them out again, a click beside all of them the rest.
+    w.drag(w.dot(3), w.dot(3));
+    assert!(w.app(|a| a.graph.chosen.iter().copied().eq([5])));
+    w.mouse(WM_LBUTTONDOWN, 1, (60, 60));
+    w.mouse(WM_LBUTTONUP, 0, (60, 60));
+    assert!(w.app(|a| a.graph.chosen.is_empty() && a.graph.last.is_none()) && crate::window::graph::marked(band(5, id::GAIN)).is_none());
+    // The right button, the wheel and the wheel with Ctrl.
+    w.mouse(WM_RBUTTONDOWN, 2, w.dot(3));
+    assert_eq!(w.band(3).gain, 0.0);
+    w.mouse(WM_MOUSEWHEEL, 120 << 16, w.dot(3));
+    assert_eq!(w.band(3).gain, 1.0);
+    let q = w.band(3).q;
+    w.mouse(WM_MOUSEWHEEL, 120 << 16 | 8, w.dot(3));
+    assert_eq!(w.band(3).q, (q * 110.0).round() / 100.0);
+    w.mouse(WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16 | 8, w.dot(3));
+    assert!((w.band(3).q - q).abs() < 0.02);
+    // Keys.
+    let freq = w.band(3).freq;
+    assert!(w.graph_key(VK_UP) && w.graph_key(VK_RIGHT) && !w.graph_key(VK_TAB));
+    assert_eq!(w.band(3).gain, 2.0);
+    assert!(w.band(3).freq > freq);
+    assert!(w.graph_key(VK_LEFT) && w.graph_key(VK_DOWN));
+    assert!((w.band(3).freq - freq).abs() <= 1.0 && w.band(3).gain == 1.0);
+    w.check("keys in the graph");
+    // The dots follow the pre amplifying when it is in the graph.
+    let before = w.dot(3).1;
+    w.enter(id::PREAMP, "-6");
+    assert_eq!(w.dot(3).1, before);
+    w.press(Kind::Graph, SWITCHES + PREAMP as u16);
+    assert!(w.dot(3).1 > before);
+    // Nothing leaves the limits.
+    w.drag(w.dot(3), (w.dot(3).0 - 3000, -3000));
+    assert_eq!((w.band(3).freq, w.band(3).gain), (10.0, w.app(|a| a.state.limits.gain)));
+    w.check("leaving the graph");
+    // Closing the program keeps the graph for the next start, its own button does not.
+    w.close();
+    assert_eq!(stored(&ini, "General", "Graph Show").as_deref(), Some("1"));
+    w.start("English");
+    w.app(|a| a.graph_at_start());
+    assert!(w.app(|a| a.graph.settings.on[GAINS] && a.plot().is_some()));
+    w.press(Kind::Graph, 2);
+    // WM_CLOSE of a panel is posted, not one of our messages.
+    w.app(|a| { let h = a.plot().map(win::parent); if let Some(h) = h { win::send(h, WM_CLOSE, 0, 0); } });
+    w.pump();
+    assert!(w.app(|a| a.plot().is_none()));
+    assert_eq!(stored(&ini, "General", "Graph Show").as_deref(), Some("0"));
+}
+
+#[test]
+fn settings_of_the_graph() {
+    use crate::{graph::*, window::graph::graph_id::*};
+    let mut w = Window::open("graph settings");
+    let ini = w.dir.join("peace.ini");
+    w.click(id::GRAPH);
+    w.press(Kind::Graph, SETTINGS);
+    let n = |i: usize| w.app(|a| a.graph.settings.n[i]);
+    let list = |i: u16, line: usize| { w.pick(Kind::GraphSettings, LISTS + i, line); win::send(win::parent(w.part(Kind::GraphSettings, LISTS + i)), WM_COMMAND, (LISTS + i) as usize | (CBN_SELCHANGE as usize) << 16, 0); w.pump(); };
+    for (i, setting, line, value) in [(0, STEP, 0, 1.0), (3, PEN, 4, 5.0), (6, FONT, 7, 11.0), (7, LIMIT, 2, -10.0), (8, SCALE, 2, 3.0), (9, DOT, 13, 20.0), (10, SET, 5, 6.0)] {
+        list(i, line);
+        assert_eq!(n(setting), value, "list {i}");
+    }
+    assert_eq!((stored(&ini, "GUI graph", "Font Size").as_deref(), stored(&ini, "GUI graph", "Gain Limit").as_deref(), stored(&ini, "GUI graph", "Frequencies Set").as_deref()), (Some("11"), Some("-10"), Some("6")));
+    // The gain scale of a measurement stays inside.
+    assert!(n(MEASURE_RANGE) + n(MEASURE_OFFSET) <= w.app(|a| a.state.limits.gain) - 10.0);
+    let field = |id: u16, text: &str| { let h = w.part(Kind::GraphSettings, id); win::set_text(h, text); win::send(win::parent(h), WM_COMMAND, id as usize | (EN_KILLFOCUS as usize) << 16, 0); w.pump(); };
+    // Turned round and too close together.
+    field(LOW, "500");
+    field(HIGH, "50");
+    let span = w.app(|a| a.graph.settings.span());
+    assert_eq!((span.0.round(), span.1.round()), (50.0, 500.0));
+    field(HIGH, "60");
+    assert_eq!(w.app(|a| a.graph.settings.span().1.round()), 150.0);
+    field(DELTAS, "0");
+    field(DELTAS + 2, "25");
+    assert_eq!((n(GAIN_DELTA), w.app(|a| a.graph.settings.quality_delta)), (0.01, 25.0));
+    // Colours: first in the settings, with a theme that has some in its file.
+    w.answer(&["0x123456"]);
+    w.press(Kind::GraphSettings, COLORS + CURVE as u16);
+    assert_eq!((w.app(|a| a.graph.settings.colors[CURVE]), stored(&ini, "GUI graph", "Color").as_deref()), (0x123456, Some("1193046")));
+    w.press(Kind::GraphSettings, SWITCHES + GRID as u16);
+    assert_eq!(stored(&ini, "GUI graph", "Show Grid").as_deref(), Some("0"));
+    w.close();
+    fs::create_dir_all(w.dir.join("Theme")).unwrap();
+    fs::write(w.dir.join("Theme").join("graphtheme.ini"), "[GUI graph]\r\nColor=255\r\n").unwrap();
+    w.start("English");
+    w.app(|a| a.new_look());
+    w.click(id::GRAPH);
+    assert_eq!(w.app(|a| (a.graph.settings.colors[CURVE], a.graph.settings.on[GRID], a.graph.settings.n[FONT])), (255, false, 11.0));
+    w.press(Kind::Graph, SETTINGS);
+    w.answer(&["0x000100"]);
+    w.press(Kind::GraphSettings, COLORS + LABELS as u16);
+    assert_eq!((stored(&w.dir.join("Theme").join("graphtheme.ini"), "GUI graph", "Label Color").as_deref(), stored(&ini, "GUI graph", "Label Color")), (Some("256"), None));
+    w.press(Kind::GraphSettings, RESET);
+    assert_eq!(w.app(|a| a.graph.settings.colors[CURVE]), 0x00C000);
+    assert_eq!(stored(&ini, "GUI graph", "Color").as_deref(), Some("1193046"));
+    // Closing the graph takes its settings along.
+    w.click(id::GRAPH);
+    assert!(w.app(|a| a.panels.is_empty()));
+}
+
+#[test]
+fn measurements_pictures_and_saving() {
+    use crate::{graph::*, window::graph::graph_id::*};
+    let w = Window::open("graph files");
+    let enabled = |id: u16| win::style(w.part(Kind::Graph, id)) & WS_DISABLED.0 == 0;
+    w.click(id::GRAPH);
+    assert!(!enabled(CLEAR) && !enabled(FIELDS) && !enabled(FIELDS + VEIL as u16));
+    let (good, bad) = (w.dir.join("rew.txt"), w.dir.join("other.txt"));
+    fs::write(&good, "* Measured by REW V5.20\r\n20 60\r\n200 65\r\n2000 70\r\n20000 60\r\n").unwrap();
+    fs::write(&bad, "20 60\r\n").unwrap();
+    w.answer(&[bad.to_str().unwrap()]);
+    w.press(Kind::Graph, IMPORT);
+    assert!(!enabled(CLEAR));
+    w.answer(&[good.to_str().unwrap()]);
+    w.press(Kind::Graph, IMPORT);
+    assert!(enabled(CLEAR) && enabled(FIELDS) && enabled(FIELDS + 1) && !enabled(FIELDS + VEIL as u16));
+    let field = |id: u16, text: &str| { let h = w.part(Kind::Graph, id); win::set_text(h, text); win::send(win::parent(h), WM_COMMAND, id as usize | (EN_KILLFOCUS as usize) << 16, 0); w.pump(); win::text(h) };
+    let limit = w.app(|a| a.state.limits.gain);
+    assert_eq!(field(FIELDS, "10"), "10");
+    assert_eq!(field(FIELDS + 1, "999"), num::text(limit - 10.0));
+    assert_eq!(field(FIELDS + 1, "-5"), "-5");
+    assert_eq!(field(FIELDS, "999"), num::text(limit + 5.0));
+    // Saved: everything, and only the curve, which knows where it belongs.
+    let folder = w.dir.join("Peace-rs graph saves");
+    let saved = |kind: &str| -> Vec<PathBuf> { let mut all: Vec<_> = fs::read_dir(&folder).map(|d| d.map(|f| f.unwrap().path()).filter(|p| p.extension().unwrap() == kind).collect()).unwrap_or_default(); all.sort(); all };
+    let save = |whole: bool| {
+        let h = w.part(Kind::Graph, PLOT);
+        win::post(win::parent(h), WM_NULL, 0, 0);
+        w.app(|a| a.open_graph_save());
+        w.press(Kind::GraphSave, if whole { WHOLE } else { ONLY_CURVE });
+        w.press(Kind::GraphSave, SAVE_BUTTON);
+    };
+    save(true);
+    save(true);
+    save(false);
+    let (png, curve) = (saved("png"), saved(CURVE_FILE));
+    assert_eq!((png.len(), curve.len()), (2, 1), "{png:?} {curve:?}");
+    assert!(png[1].file_name().unwrap().to_str().unwrap().ends_with("002.png"));
+    assert!(png.iter().chain(&curve).all(|f| fs::read(f).unwrap().starts_with(b"\x89PNG")));
+    let picture = Overlay::open(&curve[0]).unwrap();
+    assert_eq!((picture.tag("MinFreq"), picture.tag("MaxFreq"), picture.tag("GainRange"), picture.tag("nothing")), (Some(10.0), Some(20893.0), Some(limit), None));
+    // It lies exactly over this graph, also when that shows other gains.
+    w.app(|a| { a.graph.settings.n[LIMIT] = 5.0; assert!(a.open_picture(&curve[0])); });
+    let s = w.app(|a| a.graph.settings.clone());
+    assert!(!s.on[FLIP] && s.n[VEIL] == 0.0 && s.n[SIZE_X] == 1.0 && (s.n[SIZE_Y] - limit / (limit + 5.0)).abs() < 1e-9 && (s.n[MOVE_Y] * 2.0 + s.n[SIZE_Y] - 1.0).abs() < 1e-9, "{s:?}");
+    // Other pictures are chosen in the window; no picture is an error.
+    w.answer(&[bad.to_str().unwrap()]);
+    w.press(Kind::Graph, PICTURE);
+    w.answer(&[png[0].to_str().unwrap()]);
+    w.press(Kind::Graph, PICTURE);
+    assert!(enabled(FIELDS + VEIL as u16));
+    assert_eq!(field(FIELDS + VEIL as u16, "200"), "95");
+    assert_eq!(field(FIELDS + MOVE_X as u16, "-12,5"), "-12.5");
+    assert_eq!(w.app(|a| a.graph.settings.n[MOVE_X]), -0.125);
+    assert_eq!(field(FIELDS + SIZE_Y as u16, "0"), "1");
+    w.press(Kind::Graph, SWITCHES + FLIP as u16);
+    // A curve with straight frequencies is not saved.
+    w.app(|a| a.graph.settings.n[SET] = 3.0);
+    save(false);
+    assert_eq!(saved(CURVE_FILE).len(), 1);
+    save(true);
+    assert_eq!(saved("png").len(), 3);
+    w.press(Kind::Graph, CLEAR);
+    assert!(!enabled(CLEAR) && !enabled(FIELDS));
+}
+
+#[test]
+fn the_graph_windows_have_room_in_every_language() {
+    use crate::window::graph::graph_id::*;
+    let w = Window::open("graph room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); });
+        w.click(id::GRAPH);
+        w.app(|a| { a.open_graph_settings(); a.open_graph_save(); });
+        for (kind, id) in [(Kind::GraphSettings, 2), (Kind::GraphSave, 2), (Kind::Graph, PLOT)] {
             tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
             w.app(|a| a.close_panel(kind));
         }

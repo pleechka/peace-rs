@@ -566,6 +566,7 @@ impl App {
             }
             self.items.clear();
         }
+        self.read_graph();
     }
 
     /// Lets the windows look and work as the settings say now.

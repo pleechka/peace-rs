@@ -164,6 +164,8 @@ pub struct Look {
     /// Background and thumb of single sliders, from the theme.
     sliders: Vec<(Option<u32>, Option<u32>)>,
     file: Option<Ini>,
+    /// Colours of the graph that belong to the theme.
+    graph: RefCell<Option<Ini>>,
     /// The level bar is drawn from pictures.
     pub level: bool,
     brushes: RefCell<HashMap<u32, HBRUSH>>,
@@ -190,16 +192,21 @@ pub fn slider_colors(properties: &[(String, String)]) -> bool {
     OWN.with_borrow_mut(|own| { let changed = *own != new; *own = new; changed })
 }
 
+/// The file of a theme with the colours of the graph.
+const GRAPH: &str = "graphtheme.ini";
+
 impl Look {
     pub fn new(settings: &Ini, dir: &Path) -> Self {
         let theme = if dir.as_os_str().is_empty() { PathBuf::new() } else { theme_folder(dir) };
-        let file = std::fs::read(theme.join("theme.ini")).ok().filter(|_| !theme.as_os_str().is_empty()).map(|b| Ini::parse(&peace_core::ini::decode(&b)));
+        let read = |name: &str| std::fs::read(theme.join(name)).ok().filter(|_| !theme.as_os_str().is_empty()).map(|b| Ini::parse(&peace_core::ini::decode(&b)));
+        let file = read("theme.ini");
+        let graph = RefCell::new(read(GRAPH));
         let has = |name: &str| !theme.as_os_str().is_empty() && theme.join(name).is_file();
         let part = |i: usize, n: u8| file.as_ref().and_then(|f| f.get("Sliders", &format!("Slider{} {n}", i + 1))).and_then(color);
         Look {
             skin: Skin::read(settings, file.as_ref()), sliders: (0..peace_core::model::MAX_BANDS).map(|i| (part(i, 3), part(i, 4))).collect(),
             level: settings.number("General", "Graphic Peak Meter", 0.0) == 1.0 || has("peakmeterfront.png"), own_thumb: has("sliderthumb.png"),
-            file, theme, brushes: RefCell::default(), pictures: RefCell::default(),
+            file, graph, theme, brushes: RefCell::default(), pictures: RefCell::default(),
         }
     }
 
@@ -216,6 +223,17 @@ impl Look {
     /// A setting of the installed theme.
     pub fn setting(&self, section: &str, key: &str) -> Option<&str> { self.file.as_ref()?.get(section, key) }
 
+    /// A colour of the graph, if the theme has a file for them.
+    pub fn graph_setting(&self, section: &str, key: &str) -> Option<String> { self.graph.borrow().as_ref()?.get(section, key).map(String::from) }
+    pub fn has_graph(&self) -> bool { self.graph.borrow().is_some() }
+    /// Changes one in the theme's file.
+    pub fn set_graph(&self, section: &str, key: &str, value: &str) -> std::io::Result<()> {
+        let mut graph = self.graph.borrow_mut();
+        let Some(ini) = graph.as_mut() else { return Ok(()) };
+        ini.set(section, key, value);
+        std::fs::write(self.theme.join(GRAPH), peace_core::ini::encode(&ini.text()))
+    }
+
     /// A picture or icon of the installed theme.
     pub fn theme_file(&self, name: &str) -> Option<Vec<u8>> {
         if self.theme.as_os_str().is_empty() { return None; }
@@ -229,7 +247,7 @@ impl Look {
         if self.colored() { self.brush(self.skin.colors[BACK]) } else { unsafe { GetSysColorBrush(COLOR_BTNFACE) } }
     }
     /// As 0xRRGGBB.
-    fn back_color(&self) -> u32 {
+    pub fn back_color(&self) -> u32 {
         // SAFETY: plain call. `rgb` turns the order of the colours around, in both directions.
         if self.colored() { self.skin.colors[BACK] } else { rgb(unsafe { GetSysColor(COLOR_BTNFACE) }).0 }
     }

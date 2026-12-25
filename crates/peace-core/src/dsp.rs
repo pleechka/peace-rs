@@ -78,10 +78,15 @@ pub fn sections(b: &Band, rate: f64) -> Vec<Biquad> {
 
 /// Total gain in dB of a speaker at each frequency, without effects.
 pub fn response(s: &Speaker, freqs: &[f64], rate: f64) -> Vec<f64> {
-    let all: Vec<Biquad> = s.bands.iter().flat_map(|b| sections(b, rate)).collect();
+    gains(&s.bands, freqs, rate).into_iter().map(|g| s.preamp + g).collect()
+}
+
+/// What the filters of some sliders add up to at each frequency.
+pub fn gains(bands: &[Band], freqs: &[f64], rate: f64) -> Vec<f64> {
+    let all: Vec<Biquad> = bands.iter().flat_map(|b| sections(b, rate)).collect();
     freqs.iter().map(|f| {
         let phi = (PI * f / rate).sin().powi(2);
-        s.preamp + all.iter().map(|q| q.gain(phi)).sum::<f64>()
+        all.iter().map(|q| q.gain(phi)).sum::<f64>()
     }).collect()
 }
 

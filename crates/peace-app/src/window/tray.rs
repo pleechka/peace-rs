@@ -87,7 +87,6 @@ impl App {
         crate::log::write("Windows hidden");
         // SAFETY: plain window calls.
         unsafe {
-            if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_HIDE); }
             for p in self.panels.iter().filter(|p| !p.kind.floating()) { let _ = ShowWindow(p.hwnd, SW_HIDE); }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
@@ -100,8 +99,8 @@ impl App {
         // SAFETY: plain window calls.
         unsafe {
             let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
-            if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_SHOWNA); }
             for p in self.panels.iter().filter(|p| !p.kind.floating()) { let _ = ShowWindow(p.hwnd, SW_SHOWNA); }
+            self.graph_at_start();
             let _ = SetForegroundWindow(self.hwnd);
         }
         if !self.tray_active() { self.hide_tray(); }
