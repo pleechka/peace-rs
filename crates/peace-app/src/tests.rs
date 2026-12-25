@@ -591,7 +591,9 @@ fn the_window_is_the_one_of_peace() {
             continue;
         }
         // The version of Windows decides the width of texts and of the small arrows.
-        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= 2 && (q[2] - p[2]).abs() <= 4;
+        // The caption of the level is moved on purpose: in Peace it touches the "50%" behind it.
+        let moved = if line.ends_with("Индикатор пиковых значений") { 12 } else { 2 };
+        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= moved && (q[2] - p[2]).abs() <= 4;
         match ours.iter().position(|(class, q)| class == v[0] && same(q)) {
             Some(i) => { ours.swap_remove(i); }
             None => missing.push(line),
@@ -758,10 +760,10 @@ fn own_commands() {
     w.click(id::COMMANDS_ON);
     assert_eq!(win::text(w.part(Kind::Commands, FIELD + 1)), "Delay: 5 ms");
     let window = win::parent(w.part(Kind::Commands, FIELD));
-    unsafe { SetWindowPos(window, None, 0, 0, 1100, 800, SWP_NOMOVE | SWP_NOZORDER).unwrap(); }
+    unsafe { SetWindowPos(window, None, 0, 0, 1000, 700, SWP_NOMOVE | SWP_NOZORDER).unwrap(); }
     w.pump();
     let (inner, button) = (win::client(window), win::window_rect(w.part(Kind::Commands, PANIC)));
-    assert_eq!(win::window_rect(window).right - button.right, 5 + (1100 - inner.right) / 2);
+    assert_eq!(win::window_rect(window).right - button.right, 5 + (1000 - inner.right) / 2);
     w.press(Kind::Commands, CANCEL);
     assert!(w.read("peace.ini").contains(&format!("Commands Window Width={}", inner.right)));
 }
@@ -846,4 +848,205 @@ fn a_second_start() {
     };
     assert_eq!((ask(7), w.app(|a| a.state.title())), (0, "Rock".into()));
     assert_eq!((ask(0x5045_4143), w.app(|a| a.state.title())), (1, "Vocal".into()));
+}
+
+#[test]
+fn hotkeys() {
+    use crate::{hotkey::Action, window::keys::key_id::*};
+    let w = Window::open("hotkeys");
+    let line = |i: usize| { let h = w.item(id::PRESETS); let mut b = [0u16; 100]; let n = win::send(h, LB_GETTEXT, i, b.as_mut_ptr() as isize); String::from_utf16_lossy(&b[..n as usize]) };
+    let rock = w.app(|a| a.state.presets.iter().position(|p| p == "Rock").unwrap());
+    w.click(id::HOTKEY);
+    let list = w.part(Kind::Hotkey, KEY);
+    assert_eq!(win::send(list, CB_GETCOUNT, 0, 0), 74);
+    let f1 = crate::hotkey::KEYS.iter().position(|k| k.0 == "F1").unwrap() + 1;
+    win::send(list, CB_SETCURSEL, f1, 0);
+    w.press(Kind::Hotkey, SAVE);
+    assert_eq!((line(rock), w.app(|a| a.state.store.key("Rock"))), ("Rock <F1>".into(), Some("F1".into())));
+    assert_eq!(w.app(|a| a.hotkeys.wanted.clone()), [("^!{F1}".to_string(), Action::Preset("Rock".into()))]);
+    // The key reaches the configuration, and nothing happens when that one is active already.
+    w.app(|a| a.activate("Vocal"));
+    for _ in 0..2 { win::send(w.h, WM_HOTKEY, 1, 0); }
+    assert_eq!(w.app(|a| a.state.title()), "Rock");
+    win::send(w.h, WM_HOTKEY, 99, 0);
+    // It stays with its file when the values are saved under another name.
+    w.answer(&["Copy"]);
+    w.click(id::SAVE);
+    assert_eq!(w.app(|a| (a.state.store.key("Copy"), a.state.store.key("Rock"))), (None, Some("F1".into())));
+    w.app(|a| a.activate("Rock"));
+    w.click(id::HOTKEY);
+    win::send(w.part(Kind::Hotkey, KEY), CB_SETCURSEL, 0, 0);
+    w.press(Kind::Hotkey, SAVE);
+    assert_eq!((line(rock + 1).contains('<'), w.app(|a| (a.state.store.key("Rock"), a.hotkeys.wanted.len()))), (false, (None, 0)));
+}
+
+#[test]
+fn keys_from_the_settings() {
+    let mut w = Window::open("keys");
+    w.close();
+    let keys = [("On/Off", 1), ("Mute", 2), ("Pre Amplifying Up", 3), ("Pre Amplifying Down", 4), ("Balance Right", 5), ("Balance Left", 6)].map(|(k, n)| format!("{k} Hotkey=^!{n}\r\n")).concat();
+    fs::write(w.dir.join("peace.ini"), format!("[General]\r\nSelected Configuration=Rock\r\n{keys}Sliders Keys Reset HotKey=0\r\nPre Amplifying Hotkey Step=2\r\nShow Pre Amplifying Slider=1\r\n[Sliders Keys]\r\nKey Slider 2={{F5}}\r\n")).unwrap();
+    w.start("English");
+    let key = |text: &str| { let n = w.app(|a| a.hotkeys.wanted.iter().position(|k| k.0 == text)).unwrap_or_else(|| panic!("{text}")); win::send(w.h, WM_HOTKEY, n + 1, 0); };
+    let state = |f: fn(&crate::state::State) -> f64| w.app(|a| f(&a.state));
+    let on = state(|s| s.on as u8 as f64);
+    key("^!1");
+    assert_ne!(state(|s| s.on as u8 as f64), on);
+    key("^!2");
+    assert_eq!(state(|s| s.muted as u8 as f64), 1.0);
+    key("^!2");
+    let before = state(|s| s.speaker().preamp);
+    key("^!3");
+    assert_eq!(state(|s| s.speaker().preamp), before + 2.0);
+    // The slider appears beside the change.
+    assert_eq!(win::text(w.part(Kind::TrayVolume, crate::window::volume::volume_id::DB)), format!("{} dB", before + 2.0));
+    key("^!4");
+    assert_eq!(state(|s| s.speaker().preamp), before);
+    key("^!5");
+    assert_eq!(state(|s| s.config.effects.stereo_balance), 0.05);
+    assert_eq!(win::text(w.part(Kind::Balance, crate::window::volume::volume_id::BALANCE)), "Stereo balance 0.1");
+    for _ in 0..2 { key("^!6"); }
+    assert_eq!(state(|s| s.config.effects.stereo_balance), -0.05);
+    let gain = state(|s| s.speaker().bands[2].gain);
+    key("^!{F5}");
+    assert_eq!(state(|s| s.speaker().bands[2].gain), gain + 1.0);
+    for _ in 0..3 { key("+^!{F5}"); }
+    assert_eq!(state(|s| s.speaker().bands[2].gain), gain - 2.0);
+    key("^!0");
+    assert_eq!(state(|s| s.speaker().bands[2].gain), 0.0);
+    // The small windows go away by themselves.
+    for timer in [5, 6] { win::send(w.h, WM_TIMER, timer, 0); }
+    assert!(w.app(|a| a.panels.is_empty()));
+}
+
+/// A key nobody has on their keyboard, taken for a moment.
+#[test]
+fn windows_reports_keys() {
+    use crate::hotkey::{Action, Hotkeys};
+    let w = Window::open("report");
+    let wanted = vec![("+^!{F23}".to_string(), Action::Mute)];
+    let mut first = Hotkeys { live: true, ..Default::default() };
+    first.set(w.h, wanted.clone());
+    assert!(first.refused.is_empty());
+    let other = Window::open("report2");
+    let mut second = Hotkeys { live: true, ..Default::default() };
+    second.set(other.h, wanted.clone());
+    assert_eq!(second.refused, ["+^!{F23}"]);
+    first.set(w.h, Vec::new());
+    second.take(other.h);
+    assert!(second.refused.is_empty());
+    second.release(other.h);
+}
+
+#[test]
+fn detached_pre_amplifying() {
+    use crate::window::volume::volume_id::*;
+    let mut w = Window::open("detached");
+    w.click(id::DETACH);
+    let slider = w.part(Kind::Volume, SLIDER);
+    let shown = |id| win::style(w.item(id)) & WS_VISIBLE.0 != 0;
+    assert_eq!((shown(id::DETACH), shown(id::ATTACH)), (false, true));
+    win::send(slider, TBM_SETPOS, 1, -450);
+    win::send(win::parent(slider), WM_HSCROLL, TB_ENDTRACK as usize, slider.0 as isize);
+    w.pump();
+    assert_eq!((w.app(|a| a.state.speaker().preamp), win::text(w.item(id::PREAMP))), (-4.5, "-4.5".into()));
+    // Both sliders follow each other.
+    w.enter(id::PREAMP, "3");
+    assert_eq!(win::send(slider, WM_USER, 0, 0), 300);
+    w.press(Kind::Volume, MUTE);
+    assert!(w.app(|a| a.state.muted) && win::style(slider) & WS_DISABLED.0 != 0);
+    w.press(Kind::Volume, MUTE);
+    assert!(w.read("peace.ini").contains("Volume Show=1"));
+    w.press(Kind::Volume, CLOSE);
+    assert!(w.app(|a| a.panels.is_empty()) && w.read("peace.ini").contains("Volume Show=0"));
+    // Upright it has zero in the middle as well, and up is louder.
+    w.close();
+    fs::write(w.dir.join("peace.ini"), "[General]\r\nVolume Orientation=1\r\nVolume Width=400\r\n").unwrap();
+    w.start("English");
+    w.click(id::DETACH);
+    let slider = w.part(Kind::Volume, SLIDER);
+    let inner = win::client(win::parent(slider));
+    assert_eq!((inner.right, inner.bottom), (28, 400));
+    win::send(slider, TBM_SETPOS, 1, -600);
+    win::send(win::parent(slider), WM_VSCROLL, TB_ENDTRACK as usize, slider.0 as isize);
+    w.pump();
+    assert_eq!(w.app(|a| a.state.speaker().preamp), 6.0);
+}
+
+#[test]
+fn tray_menu_choices() {
+    use crate::window::tray::Item;
+    let mut w = Window::open("tray");
+    let choose = |item| w.app(|a| a.tray_choice(item));
+    choose(Item::Mute);
+    choose(Item::Switch);
+    assert!(w.app(|a| a.state.muted && !a.state.on));
+    choose(Item::Effects);
+    choose(Item::Preamp);
+    assert_eq!(w.app(|a| a.panels.iter().map(|p| p.kind).collect::<Vec<_>>()), [Kind::Effects, Kind::TrayVolume]);
+    for text in ["Hide interfaces=0", "Hide interfaces=1"] {
+        choose(Item::KeepWindows);
+        assert!(w.read("peace.ini").contains(text));
+    }
+    choose(Item::Startup);
+    assert!(w.dir.join("Peace-rs.lnk").exists());
+    choose(Item::Startup);
+    assert!(!w.dir.join("Peace-rs.lnk").exists());
+    w.answer(&["yes"]);
+    choose(Item::Positions);
+    choose(Item::Exit);
+    win::send(w.h, WM_NULL, 0, 0);
+    assert!(with(w.h, |_| ()).is_none());
+    w.start("English");
+}
+
+#[test]
+fn saving_with_all_details() {
+    use crate::window::keys::key_id::*;
+    let w = Window::open("details");
+    w.click(id::SAVE);
+    let p = |id| w.part(Kind::Save, id);
+    assert_eq!(win::text(p(NAME)), "Rock");
+    win::set_text(p(NAME), " Loud ");
+    win::set_text(p(NUMBER), "42");
+    win::set_text(p(NOTES), "First\r\nSecond");
+    win::set_text(p(PAGE), "https://example.org");
+    win::send(p(KEY), CB_SETCURSEL, 1, 0);
+    notify(p(ICONS + 3), STN_CLICKED);
+    w.pump();
+    w.press(Kind::Save, SAVE);
+    let c = w.app(|a| { assert!(a.panels.is_empty()); a.state.store.load("Loud", &a.state.limits).unwrap() });
+    assert_eq!((c.id.as_str(), c.description.as_str(), c.web_page.as_str(), c.icon, c.hotkey.as_str()), ("42", "First|Second", "https://example.org", 3.0, "a"));
+    assert_eq!(w.app(|a| (a.state.title(), a.hotkeys.wanted.len())), ("Loud".into(), 1));
+    // A name that exists is only used after a question.
+    for (answer, open) in [("no", true), ("yes", false)] {
+        if !w.app(|a| a.panels.iter().any(|p| p.kind == Kind::Save)) { w.answer(&[]); w.click(id::SAVE); }
+        win::set_text(p(NAME), "Vocal");
+        w.answer(&[answer]);
+        w.press(Kind::Save, SAVE);
+        assert_eq!(w.app(|a| a.panels.iter().any(|p| p.kind == Kind::Save)), open, "{answer}");
+    }
+}
+
+#[test]
+fn messages_on_the_screen() {
+    let w = Window::open("osd");
+    w.app(|a| { a.message_on_screen("Balance", "0.1", false, None); a.message_on_screen("Volume", "7%", true, None); a.message_on_screen("Balance", "0.2", false, None) });
+    assert_eq!(w.app(|a| a.osd.as_ref().unwrap().text()), "Balance 0.2\nVolume 7%\n");
+    win::send(w.h, WM_TIMER, 7, 0);
+    assert!(w.app(|a| a.osd.is_none()));
+}
+
+#[test]
+fn arrow_keys_move_the_sliders() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let w = Window::open("arrows");
+    let key = |k| w.app(|a| a.key(k));
+    let n = w.app(|a| a.state.shown);
+    assert!(key(VK_LEFT));
+    assert_eq!(w.app(|a| a.selected_band), Some(n - 1));
+    key(VK_RIGHT);
+    let gain = w.app(|a| a.state.speaker().bands[0].gain);
+    key(VK_UP);
+    assert_eq!(w.app(|a| (a.selected_band, a.state.speaker().bands[0].gain)), (Some(0), gain + 0.5));
 }

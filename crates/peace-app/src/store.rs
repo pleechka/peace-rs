@@ -58,6 +58,19 @@ impl Store {
         v
     }
 
+    /// The hotkey a configuration has, without the modifiers.
+    pub fn key(&self, preset: &str) -> Option<String> {
+        let text = ini::decode(&fs::read(self.path(preset)).ok()?);
+        let own = text.find("[Configuration]")?;
+        Ini::parse(&text[own..]).get("Configuration", "HotKey").filter(|k| !k.is_empty()).map(str::to_string)
+    }
+
+    pub fn set_key(&self, preset: &str, key: Option<&str>) {
+        let (value, file) = (key.map(HSTRING::from), HSTRING::from(self.path(preset).as_os_str()));
+        // SAFETY: all strings outlive the call. Without a value the key is removed.
+        unsafe { let _ = WritePrivateProfileStringW(w!("Configuration"), w!("HotKey"), value.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())), &file); }
+    }
+
     /// Whether Equalizer APO is set up to read `peace.txt`.
     pub fn included(&self) -> bool {
         fs::read(self.dir.join("config.txt")).map(|b| ini::decode(&b)).unwrap_or_default().lines()

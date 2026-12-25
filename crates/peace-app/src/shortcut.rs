@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use windows::{
     core::{Interface, Result, GUID, HSTRING},
     Win32::{
-        System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER},
+        System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED},
         UI::Shell::{FOLDERID_Desktop, FOLDERID_Startup, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT},
     },
 };
@@ -27,6 +27,8 @@ impl Shortcut<'_> {
         let program = std::env::current_exe()?;
         // SAFETY: plain COM calls; the strings outlive them.
         unsafe {
+            // Does nothing when the thread uses COM already.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.SetPath(&HSTRING::from(program.as_os_str()))?;
             link.SetArguments(&HSTRING::from(self.arguments))?;

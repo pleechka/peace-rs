@@ -102,6 +102,8 @@ pub fn pressed(key: VIRTUAL_KEY) -> bool {
 
 /// The usable part of the screen a point is on.
 pub fn work_area(p: POINT) -> RECT {
+    // The tests expect the same sizes on every computer, also on the small screens of build servers.
+    if cfg!(test) { return RECT { left: 0, top: 0, right: 2560, bottom: 1400 }; }
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     // SAFETY: the structure knows its own size.
     unsafe { let _ = GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY), &mut info); }

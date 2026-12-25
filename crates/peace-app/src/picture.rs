@@ -11,11 +11,22 @@ static IMAGES: &[(&str, &[u8])] = images![
     "minimize" "maximize" "totray" "exit" "speakertoggle" "speakerchange" "speakeradd" "speakerremove" "speakercopy" "speakerpaste"
     "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "paypalcreditcards" "changed"
     "PK" "LPQ" "HPQ" "BP" "LS" "HS" "NO" "AP" "LSC" "HSC" "BWLP" "BWHP" "LRLP" "LRHP" "LSCQ" "HSCQ" "LSQ" "HSQ" "filteroff"
-    "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
+    "balance" "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
 ];
 
 macro_rules! icons { ($($name:literal)*) => { &[$(($name, include_bytes!(concat!("../assets/icons/icon", $name, ".ico")) as &[u8])),*] }; }
-static ICONS: &[(&str, &[u8])] = icons!["red" "redmute" "off" "offmute"];
+static ICONS: &[(&str, &[u8])] = icons![
+    "red" "redmute" "yellow" "yellowmute" "green" "greenmute" "cyan" "cyanmute"
+    "purple" "purplemute" "orange" "orangemute" "yellowgreen" "yellowgreenmute" "redpurple" "redpurplemute"
+    "broken1" "broken1mute" "broken2" "broken2mute" "broken3" "broken3mute" "broken4" "broken4mute"
+    "off" "offmute"
+];
+
+/// The icon of a colour, with a bar across it while the sound is muted.
+pub fn icon_name(color: &str, muted: bool) -> &'static str {
+    let mute = if muted { "mute" } else { "" };
+    ICONS.iter().map(|i| i.0).find(|n| n.strip_prefix(color) == Some(mute)).unwrap_or(ICONS[0].0)
+}
 
 /// Pictures of the filter kinds in the numbering of preset files.
 pub const FILTERS: [&str; 18] = ["PK", "LPQ", "HPQ", "BP", "LS", "HS", "NO", "AP", "LSC", "HSC", "BWLP", "BWHP", "LRLP", "LRHP", "LSCQ", "HSCQ", "LSQ", "HSQ"];

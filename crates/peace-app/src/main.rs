@@ -5,15 +5,18 @@ mod audio;
 mod editor;
 mod form;
 mod graph;
+mod hotkey;
 mod knob;
 mod lang;
 mod layout;
 mod level;
 mod measure;
 mod meter;
+mod osd;
 mod panel;
 mod picture;
 mod shortcut;
+mod sound;
 mod start;
 mod state;
 mod store;
@@ -51,5 +54,11 @@ fn main() {
             _ => others.push(a.to_string_lossy().into_owned()),
         }
     }
-    if start::Request::new(&others).act(&mut options) { window::run(options); }
+    let folder = options.dir.clone();
+    if start::Request::new(&others).act(&mut options) && window::run(options) {
+        let Ok(program) = std::env::current_exe() else { return };
+        let mut again = std::process::Command::new(program);
+        if let Some(f) = folder { again.arg("--config-dir").arg(f); }
+        let _ = again.spawn();
+    }
 }

@@ -1,7 +1,7 @@
 //! Windows beside the main window: effects, commands, settings and so on.
 //! They only hold controls; whatever happens in them is posted to the main window.
-use crate::{knob::{self, Kind as Knob}, layout::Font, win::{self, Fonts}};
-use std::rc::Rc;
+use crate::{knob::{self, Kind as Knob}, layout::Font, picture::Icon, win::{self, Fonts}};
+use std::{cell::RefCell, rc::Rc};
 use windows::{
     core::{w, HSTRING, PCWSTR, PWSTR},
     Win32::{
@@ -12,6 +12,7 @@ use windows::{
 };
 
 pub const CLASS: PCWSTR = w!("PeaceRsPanel");
+const OWNER: PCWSTR = w!("Owner");
 /// To the main window: `Event` packed into both values.
 pub const EVENT: u32 = WM_APP + 20;
 /// To the main window: the panel of this kind wants to close.
@@ -23,6 +24,9 @@ pub const SCROLL: u16 = 0xFF02;
 pub const RESIZED: u16 = 0xFF03;
 pub const NOTIFY: u16 = 0xFF04;
 
+/// This button moves the window that holds it.
+pub const DRAG: u16 = 103;
+
 /// Texts with these numbers look and act like links.
 pub const LINKS: std::ops::Range<u16> = 90..100;
 /// Added to the number of a knob: its title, its two ends and its value.
@@ -30,10 +34,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save }
 
 impl Kind {
-    const ALL: [Kind; 9] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export];
+    const ALL: [Kind; 14] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -41,11 +45,14 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
-            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Predefined => "",
+            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance => "",
         }
     }
-    /// A list that disappears when something else is clicked.
-    fn popup(self) -> bool { self == Kind::Predefined }
+    /// Disappears when something else is clicked.
+    fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume) }
+    /// Stays above all programs, whatever happens to the main window.
+    pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
     pub fn smallest(self) -> Option<(i32, i32)> {
         match self { Kind::Commands => Some((5 + 6 * 93 + 150, 450)), _ => None }
@@ -66,6 +73,7 @@ pub struct Panel {
     pub hwnd: HWND,
     tips: HWND,
     fonts: Rc<Fonts>,
+    icons: RefCell<Vec<Icon>>,
 }
 
 pub struct Setup<'a> {
@@ -83,10 +91,14 @@ type Area = (i32, i32, i32, i32);
 impl Panel {
     pub fn new(owner: HWND, fonts: Rc<Fonts>, s: Setup) -> Panel {
         win::register(CLASS, Some(procedure), s.icon);
-        let style = if s.kind.popup() { WS_POPUP | WS_DLGFRAME } else {
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if s.kind.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) }
+        let style = match s.kind {
+            Kind::Predefined | Kind::Balance => WS_POPUP | WS_DLGFRAME,
+            Kind::TrayVolume => WS_POPUP | WS_BORDER,
+            Kind::Volume => WS_POPUP | WS_THICKFRAME,
+            k => WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if k.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) },
         };
-        let (_, _, fw, fh) = win::frame(style, WINDOW_EX_STYLE(0));
+        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
+        let (_, _, fw, fh) = win::frame(style, ex);
         let (w, h) = (s.size.0 + fw, s.size.1 + fh);
         let around = win::window_rect(owner);
         let middle = POINT { x: (around.left + around.right) / 2, y: (around.top + around.bottom) / 2 };
@@ -95,11 +107,13 @@ impl Panel {
         let (x, y) = (at.x.min(work.right - w).max(work.left), at.y.min(work.bottom - h).max(work.top));
         // SAFETY: plain window calls; the windows are destroyed in `drop`.
         unsafe {
-            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &HSTRING::from(s.title), style, x, y, w, h, Some(owner), None, Some(win::instance()), None).unwrap_or_default();
+            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(s.title), style, x, y, w, h, above, None, Some(win::instance()), None).unwrap_or_default();
+            // Windows would hide a window together with its owner, so a floating one only knows it.
+            let _ = SetPropW(hwnd, OWNER, Some(HANDLE(owner.0)));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, s.kind as isize);
             let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(hwnd), None, Some(win::instance()), None).unwrap_or_default();
             win::send(tips, TTM_SETMAXTIPWIDTH, 0, 1000);
-            Panel { kind: s.kind, hwnd, tips, fonts }
+            Panel { kind: s.kind, hwnd, tips, fonts, icons: Default::default() }
         }
     }
 
@@ -158,6 +172,12 @@ impl Panel {
     /// A field for several lines.
     pub fn lines(&self, id: u16, area: Area, read_only: bool, tip: &str) -> HWND {
         self.add(id, win::EDIT, area, 0x0031_10C4 | if read_only { 0x800 } else { 0 }, 0x200, Font::Normal, "", tip)
+    }
+    /// An icon that can be clicked.
+    pub fn icon(&self, id: u16, (x, y): (i32, i32), icon: Icon) {
+        let h = self.add(id, win::STATIC, (x, y, 24, 24), 0x103, 0, Font::Normal, "", "");
+        win::send(h, STM_SETICON, icon.0.0 as usize, 0);
+        self.icons.borrow_mut().push(icon);
     }
     pub fn place(&self, id: u16, (x, y, w, h): Area) {
         // SAFETY: plain window call.
@@ -282,7 +302,7 @@ fn knob_near(h: HWND, x: i32, y: i32) -> Option<HWND> {
 }
 
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
+    let owner = HWND(GetPropW(h, OWNER).0);
     let kind = GetWindowLongPtrW(h, GWLP_USERDATA) as usize;
     let tell = |id: u16, code: u16, value: isize| if kind != 0 { win::post(owner, EVENT, kind << 32 | (code as usize) << 16 | id as usize, value) };
     match msg {
@@ -314,10 +334,30 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         WM_SIZE => tell(0, RESIZED, l.0),
         WM_ACTIVATE if w.0 & 0xFFFF == 0 && Kind::from(kind).is_some_and(Kind::popup) => win::post(owner, CLOSED, kind, 0),
+        WM_GETMINMAXINFO if kind == Kind::Volume as usize => {
+            // Only the length of the slider can be changed.
+            let (_, _, fw, fh) = win::frame(WINDOW_STYLE(win::style(h)), WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
+            let info = &mut *(l.0 as *mut MINMAXINFO);
+            let r = win::client(h);
+            let upright = r.bottom > r.right;
+            let (short, long) = (28, 150);
+            info.ptMinTrackSize = if upright { POINT { x: short + fw, y: long + fh } } else { POINT { x: long + fw, y: short + fh } };
+            if upright { info.ptMaxTrackSize.x = short + fw } else { info.ptMaxTrackSize.y = short + fh }
+        }
         WM_GETMINMAXINFO => if let Some((w, height)) = Kind::from(kind).and_then(Kind::smallest) {
             let (_, _, fw, fh) = win::frame(WINDOW_STYLE(win::style(h)), WINDOW_EX_STYLE(0));
             (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w + fw, y: height + fh };
         },
+        WM_SETCURSOR if (l.0 >> 16) as u32 == WM_LBUTTONDOWN && kind == Kind::Volume as usize && GetDlgCtrlID(HWND(w.0 as _)) as u16 == DRAG => {
+            let _ = ReleaseCapture();
+            // Moves the window as if its title was held.
+            win::post(h, WM_SYSCOMMAND, (SC_MOVE | HTCAPTION) as usize, 0);
+            return LRESULT(1);
+        }
+        WM_NCDESTROY => {
+            let _ = RemovePropW(h, OWNER);
+            return DefWindowProcW(h, msg, w, l);
+        }
         WM_CLOSE => win::post(owner, CLOSED, kind, 0),
         WM_CTLCOLORSTATIC if LINKS.contains(&(GetDlgCtrlID(HWND(l.0 as _)) as u16)) => {
             let dc = HDC(w.0 as _);

@@ -296,8 +296,13 @@ pub fn build(p: &Params) -> Layout {
     let mx = list_end + 40;
     let my = y + if squeezed { 1 } else { 2 } * BUTTON.1 + 17;
     let mw = (width - 10 - BUTTON.0 - 10 - mx - 150).min(800);
-    b.label(METER_LABEL, mx, my - 17, 0, t(550));
-    b.label(LABEL, (mx as f64 + mw as f64 / 2.0 - 8.5) as i32, my - 17, 0, "50%");
+    let half = (mx as f64 + mw as f64 / 2.0 - 8.5) as i32;
+    // A long caption in a narrow window would run into the "50%". It moves a little to the left,
+    // or gets a line of its own above; where there is no space for that, the "50%" is left out.
+    let room = (half - 6 - (p.width_of)(t(550), Font::Normal) + 8).min(mx);
+    let fits = room >= list_end + 28;
+    b.label(METER_LABEL, if fits { room } else { mx }, if fits || squeezed { my - 17 } else { my - 30 }, 0, t(550));
+    if fits || !squeezed { b.label(LABEL, half, my - 17, 0, "50%"); }
     b.label(LABEL, (mx as f64 + mw as f64 - 25.5) as i32, my - 17, 0, "100%");
     b.add(METER, Class::Level, (mx, my, mw, 16), true, 0, 0, Font::Normal, "");
     b.stretched(NO_PEAK, mx + mw + 2, my, (16, 16), true);
@@ -387,5 +392,37 @@ mod tests {
                 assert!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y || (a.id == id::DELAY), "{a:?}\n{b:?}");
             }
         }
+    }
+
+    /// With the real fonts, in every language and with every number of sliders.
+    #[test]
+    fn texts_do_not_touch() {
+        let fonts = crate::win::Fonts::new();
+        let mut found = std::collections::BTreeMap::new();
+        for (language, _) in crate::lang::LANGUAGES {
+            let texts = Texts::new(language);
+            for bands in 7..=31 {
+                for (wide_list, screen) in [(false, (2560, 1400)), (true, (2560, 1400)), (false, (1366, 700)), (false, (1366, 560))] {
+                    let l = build(&Params {
+                        bands, wide_list, small: false, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
+                        texts: &texts, width_of: &|s, f| fonts.width(s, f) + if f == Font::Link { 12 } else { 8 },
+                    });
+                    let labels: Vec<_> = l.items.iter().filter(|i| i.class == Class::Static && !i.text.is_empty() && i.style & 0x1000_0000 != 0 && !i.text.contains('\n')).collect();
+                    // The caption of the level may move, but not under a button.
+                    let caption = l.items.iter().find(|i| i.id == id::METER_LABEL).unwrap();
+                    assert!(!l.items.iter().any(|i| i.class == Class::Button && i.x < caption.x + caption.w && caption.x < i.x + i.w && i.y < caption.y + 13 && caption.y < i.y + i.h), "{language} {bands} {screen:?}");
+                    for (n, a) in labels.iter().enumerate() {
+                        for b in &labels[n + 1..] {
+                            let (a, b) = if a.x <= b.x { (a, b) } else { (b, a) };
+                            let centred = |i: &Item| i.style & 3 != 0;
+                            if (a.y - b.y).abs() >= 11 || centred(a) || centred(b) { continue; }
+                            let gap = b.x - a.x - fonts.width(&a.text, a.font);
+                            if gap < 5 { let e = found.entry(format!("{language}: {:?} and {:?}", a.text, b.text)).or_insert((gap, bands, bands, 0)); *e = (e.0.min(gap), e.1.min(bands), e.2.max(bands), e.3 + 1); }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 }

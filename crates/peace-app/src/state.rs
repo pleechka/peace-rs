@@ -1,5 +1,6 @@
 //! What the window shows and what its buttons do, without any window code.
 use crate::{store::{self, Store, LAST}, writer::Writer};
+use std::collections::HashMap;
 use peace_core::{apo, edit, import, ini::{self, Ini}, model::{Config, Filter, Speaker}, preset::{self, Limits}};
 
 pub struct State {
@@ -8,6 +9,8 @@ pub struct State {
     pub limits: Limits,
     pub config: Config,
     pub presets: Vec<String>,
+    /// The hotkeys of configurations.
+    pub keys: HashMap<String, String>,
     pub selected: String,
     pub changed: bool,
     pub speaker: usize,
@@ -33,7 +36,7 @@ impl State {
     pub fn new(store: Store, writer: Writer) -> Self {
         let limits = Limits::default();
         let mut state = State {
-            settings: store.settings(), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), selected: String::new(),
+            settings: store.settings(), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), keys: HashMap::new(), selected: String::new(),
             changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, trial: None, includes: None, write_all: false, snap: 0.1, store, limits, writer,
         };
         state.reload();
@@ -52,11 +55,22 @@ impl State {
         let selected = ini.string("General", "Selected Configuration");
         self.changed = selected.ends_with('*');
         self.selected = selected.trim_end_matches('*').into();
-        self.presets = self.store.presets();
+        self.list_presets();
         self.config = self.store.load(LAST, &self.limits).unwrap_or_else(|_| preset::read("", &self.limits));
         self.shown = self.config.bands_shown();
         self.speaker = 0;
         self.unsaved = false;
+    }
+
+    /// Reads the list of configurations again.
+    pub fn list_presets(&mut self) {
+        self.presets = self.store.presets();
+        self.keys = self.presets.iter().filter_map(|p| Some((p.clone(), self.store.key(p)?))).collect();
+    }
+
+    pub fn set_key(&mut self, preset: &str, key: Option<&str>) {
+        self.store.set_key(preset, key);
+        match key { Some(k) => self.keys.insert(preset.into(), k.into()), None => self.keys.remove(preset) };
     }
 
     pub fn current(&mut self) -> &mut Speaker {
@@ -176,6 +190,8 @@ impl State {
     /// Choosing a configuration also switches the equalizer on, as in Peace.
     pub fn activate(&mut self, name: &str) -> std::io::Result<()> {
         self.config = self.store.load(name, &self.limits)?;
+        // The key belongs to the file, not to what becomes of these values.
+        self.config.hotkey.clear();
         self.selected = name.into();
         self.changed = false;
         self.speaker = 0;
@@ -191,10 +207,13 @@ impl State {
         self.presets.iter().any(|p| p.to_lowercase() == name.to_lowercase())
     }
 
-    pub fn save_as(&mut self, name: &str) -> std::io::Result<()> {
+    pub fn save_as(&mut self, name: &str, key: Option<&str>) -> std::io::Result<()> {
         // The list is read back at once, so this small file is written here.
-        std::fs::write(self.store.path(name), ini::encode(&preset::write(&self.config)))?;
-        self.presets = self.store.presets();
+        self.config.hotkey = key.unwrap_or_default().into();
+        let text = preset::write(&self.config);
+        self.config.hotkey.clear();
+        std::fs::write(self.store.path(name), ini::encode(&text))?;
+        self.list_presets();
         self.selected = name.into();
         self.changed = false;
         self.save_current();
@@ -204,7 +223,7 @@ impl State {
     pub fn rename(&mut self, from: &str, to: &str) -> std::io::Result<()> {
         if from != to && self.exists(to) && from.to_lowercase() != to.to_lowercase() { return Err(std::io::ErrorKind::AlreadyExists.into()); }
         std::fs::rename(self.store.path(from), self.store.path(to))?;
-        self.presets = self.store.presets();
+        self.list_presets();
         if self.selected == from {
             self.selected = to.into();
             self.save_current();
@@ -238,6 +257,15 @@ impl State {
             self.current().preamp = v;
             self.edited();
         }
+    }
+
+    /// The first speaker stands for all of them. True when the value changed.
+    pub fn set_main_preamp(&mut self, db: f64) -> bool {
+        let v = edit::snap(db, self.snap).clamp(-self.limits.preamp, self.limits.preamp);
+        if v == self.config.speakers[0].preamp { return false; }
+        self.config.speakers[0].preamp = v;
+        self.edited();
+        true
     }
 
     pub fn set_gain(&mut self, band: usize, db: f64, snap: bool) {

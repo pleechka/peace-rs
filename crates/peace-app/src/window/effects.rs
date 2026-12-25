@@ -153,6 +153,7 @@ impl App {
             for (axis, v) in [("X", r.left), ("Y", r.top)] { self.state.remember("General", &format!("Window {} {axis} Position", kind.name()), &v.to_string()); }
         }
         if kind == Kind::Commands { self.commands_closed(); }
+        if kind == Kind::Volume { self.volume_closed(p.hwnd); }
         if kind == Kind::Effects { for k in [Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings] { self.close_panel(k); } }
         drop(p);
     }
@@ -162,6 +163,8 @@ impl App {
             Kind::Effects | Kind::Surround | Kind::Upmix | Kind::Routing | Kind::EffectSettings => self.effects_event(e),
             Kind::Commands => self.commands_event(e),
             Kind::Predefined | Kind::Shortcut | Kind::Export => self.extras_event(e),
+            Kind::TrayVolume | Kind::Volume | Kind::Balance => self.volume_event(e),
+            Kind::Hotkey | Kind::Save => self.key_event(e),
         }
     }
 

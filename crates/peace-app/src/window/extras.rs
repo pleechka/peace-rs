@@ -50,7 +50,7 @@ impl App {
         if path.exists() && !self.message_box(&self.texts.with(282, name), MB_YESNO | MB_ICONQUESTION) { return; }
         if !self.state.allowed() { return; }
         if let Err(e) = std::fs::write(&path, data) { return self.tell(&format!("{}: {e}", path.display())); }
-        self.state.presets = self.state.store.presets();
+        self.state.list_presets();
         self.fill_presets();
         self.notice(&self.texts.with(281, name));
     }
@@ -134,8 +134,25 @@ impl App {
         }
     }
 
+    pub(super) fn startup_file(&self) -> Option<PathBuf> {
+        Some(self.shortcut_folder(true)?.join(format!("{}.lnk", start::shortcut_name(None))))
+    }
+
+    /// Starts with Windows, hidden, or no longer.
+    pub(super) fn toggle_startup(&mut self) {
+        let Some(file) = self.startup_file() else { return };
+        if file.exists() { return self.remove_startup(); }
+        let mut arguments = start::arguments(None, Some(Show::Hide));
+        if !self.state.store.live { arguments += &format!(" --config-dir \"{}\"", self.state.store.dir.display()); }
+        let name = start::shortcut_name(None);
+        match (Shortcut { arguments: &arguments, description: &name }).save(&file) {
+            Ok(()) => self.tell(&self.texts.own("\"$1\" now starts with Windows.", "«$1» теперь запускается вместе с Windows.").replace("$1", &name)),
+            Err(e) => self.tell(&e.message()),
+        }
+    }
+
     fn remove_startup(&mut self) {
-        let Some(file) = self.shortcut_folder(true).map(|f| f.join(format!("{}.lnk", start::shortcut_name(None)))) else { return };
+        let Some(file) = self.startup_file() else { return };
         let _ = std::fs::remove_file(&file);
         self.tell(self.texts.own("Peace-rs no longer starts with Windows.", "Peace-rs больше не запускается вместе с Windows."));
     }

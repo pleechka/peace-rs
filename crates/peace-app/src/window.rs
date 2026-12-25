@@ -1,5 +1,8 @@
 //! The main window: creates Peace's controls and connects them to the state.
 use crate::{
+    hotkey::{Action, Hotkeys},
+    osd::Osd,
+    picture,
     start::Show,
     audio::{self, Audio, Command},
     form::{self, Form},
@@ -31,6 +34,10 @@ use windows::{
 pub mod commands;
 pub mod effects;
 pub mod extras;
+pub mod keys;
+pub mod tray;
+pub mod volume;
+use tray::Tray;
 
 /// The curve is calculated for this sample rate.
 const RATE: f64 = 48000.0;
@@ -54,6 +61,9 @@ const SAVE_TIMER: usize = 1;
 const MEASURE_TIMER: usize = 2;
 const EDITOR_TIMER: usize = 3;
 const NOTICE_TIMER: usize = 4;
+const VOLUME_TIMER: usize = 5;
+const BALANCE_TIMER: usize = 6;
+const OSD_TIMER: usize = 7;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -114,7 +124,22 @@ pub struct App {
     confirm: i32,
     esc_to_tray: bool,
     graph: HWND,
-    tray: Option<Icon>,
+    tray: Option<Tray>,
+    pub hotkeys: Hotkeys,
+    /// The slider a key moved last.
+    key_slider: Option<usize>,
+    /// The configuration the hotkey window is about.
+    key_preset: String,
+    /// The icon chosen in the window for saving.
+    save_icon: i32,
+    pub osd: Option<Box<Osd>>,
+    /// The colour of the icons in the window, and all icons used so far.
+    color_shown: &'static str,
+    icons: Vec<Icon>,
+    /// Starts the program again after the end.
+    restart: bool,
+    /// Sent by the taskbar when it was started again.
+    taskbar_message: u32,
     problem: Option<String>,
     quit: bool,
     measure: Option<(Duration, PathBuf, Vec<f64>)>,
@@ -140,11 +165,15 @@ pub fn create(options: Options) -> HWND {
     }
 }
 
-pub fn run(mut options: Options) {
+/// Shows the window until it is closed. True when the program shall start again.
+pub fn run(mut options: Options) -> bool {
     let measured = options.measure.as_ref().map(|m| m.0);
     let (preset, hidden) = (options.preset.take(), options.hidden);
     let hwnd = create(options);
-    with(hwnd, |a| if let Some(name) = preset { a.activate(&name); });
+    with(hwnd, |a| {
+        a.go_live();
+        if let Some(name) = preset { a.activate(&name); }
+    });
     // SAFETY: plain window calls and the usual message loop.
     unsafe {
         if hidden { with(hwnd, |a| a.hide()); } else {
@@ -168,7 +197,10 @@ pub fn run(mut options: Options) {
             DispatchMessageW(&msg);
         }
     }
+    RESTART.get()
 }
+
+thread_local! { static RESTART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 /// Runs `f` with the App of a window, unless it is busy or gone.
 pub fn with<R>(hwnd: HWND, f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -253,7 +285,9 @@ impl App {
             wheel: number("Changing Sliders", "Mousewheel Value", 1.0),
             shape: (number("Changing Sliders", "Add dB Value", 0.5), number("Changing Sliders", "Expand dB Ratio", 1.25), number("Changing Sliders", "Compress dB Ratio", 0.8)),
             confirm: number("General", "Confirm Configuration", 2.0) as i32, esc_to_tray: number("General", "Esc To Tray", 0.0) == 1.0,
-            graph: HWND::default(), tray: None, quit: false, measure: options.measure.map(|(t, f)| (t, f, Vec::new())), answers: None,
+            graph: HWND::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
+            // SAFETY: a constant name.
+            taskbar_message: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, quit: false, measure: options.measure.map(|(t, f)| (t, f, Vec::new())), answers: None,
             problem, state, texts,
         }
     }
@@ -328,10 +362,10 @@ impl App {
             self.controls.push((i.clone(), h));
         }
         for (i, h) in old {
-            if i.class == Class::Static {
+            if i.class == Class::Static && i.id != id::ICON {
                 // Windows shows a copy of pictures with transparent parts and leaves it to us to free it.
                 let copy = win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, 0);
-                if copy != 0 && !self.pictures.owns(copy) && copy != self.big_icon().0 as isize {
+                if copy != 0 && !self.pictures.owns(copy) {
                     // SAFETY: nobody else knows this bitmap.
                     unsafe { let _ = DeleteObject(HGDIOBJ(copy as _)); }
                 }
@@ -369,7 +403,7 @@ impl App {
 
     fn set_picture(&self, i: &Item, h: HWND) {
         let set = match i.class { Class::Button => BM_SETIMAGE, Class::Static => STM_SETIMAGE, _ => return };
-        let picture = if i.id == id::ICON { self.big_icon().0 as isize } else { self.picture_of(i.id).map_or(0, |n| self.pictures.get(&n)) };
+        let picture = if i.id == id::ICON { Self::big_icon(self.color_shown).0 as isize } else { self.picture_of(i.id).map_or(0, |n| self.pictures.get(&n)) };
         if picture != 0 { win::send(h, set, IMAGE_BITMAP.0 as usize, picture); }
     }
 
@@ -401,11 +435,11 @@ impl App {
         if band_of(control).is_some() { set(TBM_SETLINESIZE, (self.wheel * PER_DB) as i32); }
     }
 
-    /// Peace's 48 x 48 icon on the colour of the window.
-    fn big_icon(&self) -> HBITMAP {
-        thread_local! { static ICON: std::cell::Cell<isize> = const { std::cell::Cell::new(0) }; }
-        if ICON.get() == 0 {
-            let icon = Icon::new("red", 48);
+    /// The icon of a configuration, 48 x 48, on the colour of the window.
+    fn big_icon(name: &'static str) -> HBITMAP {
+        thread_local! { static ICONS: RefCell<HashMap<&'static str, isize>> = RefCell::default(); }
+        HBITMAP(ICONS.with_borrow_mut(|all| *all.entry(name).or_insert_with(|| {
+            let icon = Icon::new(name, 48);
             // SAFETY: the bitmap is kept for the whole run, everything else is released.
             unsafe {
                 let screen = GetDC(None);
@@ -417,10 +451,21 @@ impl App {
                 SelectObject(dc, old);
                 let _ = DeleteDC(dc);
                 ReleaseDC(None, screen);
-                ICON.set(bitmap.0 as isize);
+                bitmap.0 as isize
             }
-        }
-        HBITMAP(ICON.get() as _)
+        })) as _)
+    }
+
+    /// A configuration can have an icon of its own.
+    fn fill_icon(&mut self) {
+        let name = self.color();
+        if name == self.color_shown { return; }
+        self.color_shown = name;
+        let icon = Icon::new(name, 32);
+        for size in [ICON_BIG, ICON_SMALL] { win::send(self.hwnd, WM_SETICON, size as usize, icon.0.0 as isize); }
+        // Windows may still draw the last one, so they are kept until the end.
+        self.icons.push(icon);
+        if let Some(h) = self.item(id::ICON) { win::send(h, STM_SETIMAGE, IMAGE_BITMAP.0 as usize, Self::big_icon(name).0 as isize); }
     }
 
     fn picture_of(&self, control: u16) -> Option<String> {
@@ -482,6 +527,9 @@ impl App {
         self.fill_volume();
         self.fill_message();
         self.fill_title();
+        self.fill_icon();
+        self.fill_detached();
+        self.update_tray();
         self.select_band(self.selected_band);
         self.enable(id::SPEAKER_PASTE, self.state.copied.is_some());
         self.enable(id::MORE, self.state.shown < MAX_BANDS);
@@ -531,6 +579,7 @@ impl App {
             self.show(control + 1, on);
         }
         self.update_tray();
+        self.fill_preamps();
     }
 
     fn fill_volume(&self) {
@@ -562,7 +611,6 @@ impl App {
             t => format!("{TITLE} - {t} - {} {}", self.texts.get(3402), self.state.speaker().name),
         };
         win::set_text(self.hwnd, &title);
-        if self.tray.is_some() { self.notify_icon(NIM_MODIFY); }
     }
 
     /// Shows lines in a list and leaves those alone that did not change.
@@ -590,9 +638,10 @@ impl App {
         *old = lines;
     }
 
-    pub fn fill_presets(&self) {
-        self.fill_list(id::PRESETS, self.state.presets.clone());
+    pub fn fill_presets(&mut self) {
+        self.fill_list(id::PRESETS, self.state.presets.iter().map(|p| self.preset_line(p)).collect());
         self.select_preset();
+        self.set_keys();
     }
 
     fn select_preset(&self) {
@@ -656,6 +705,8 @@ impl App {
         self.fill_commands(false);
         self.fill_message();
         self.fill_title();
+        self.update_tray();
+        self.fill_preamps();
         self.fill_speaker_lines();
         self.update_graph();
         self.save_later();
@@ -731,7 +782,10 @@ impl App {
             TRAY => self.tray_message(l as u32),
             WM_COPYDATA => return Some(self.request(l) as isize),
             WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
+            WM_TIMER if matches!(w, VOLUME_TIMER | BALANCE_TIMER | OSD_TIMER) => self.small_window_ends(w),
+            WM_HOTKEY => self.hotkey(w),
             WM_TIMER if w == NOTICE_TIMER => self.end_notice(),
+            _ if msg == self.taskbar_message => self.tray_again(),
             WM_QUERYENDSESSION => {
                 self.finish_edit();
                 self.state.save_current();
@@ -767,6 +821,7 @@ impl App {
             VK_T if control => self.click(id::SPEAKER_TOGGLE),
             VK_OEM_PLUS | VK_ADD if control => self.click(id::MORE),
             VK_OEM_MINUS | VK_SUBTRACT if control => self.click(id::LESS),
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !self.small && self.arrows_free() => self.arrow(key),
             VK_ESCAPE if self.esc_to_tray => self.hide(),
             VK_ESCAPE => {
                 // Takes back what was typed.
@@ -779,6 +834,29 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Fields, lists and the other sliders need the arrow keys for themselves.
+    fn arrows_free(&self) -> bool {
+        // SAFETY: plain window calls.
+        let (id, mut class) = unsafe { let h = GetFocus(); (GetDlgCtrlID(h) as u16, [0u16; 32]) };
+        let n = unsafe { GetClassNameW(GetFocus(), &mut class) } as usize;
+        let class = String::from_utf16_lossy(&class[..n]).to_lowercase();
+        band_of(id).is_some_and(|b| b.1 == id::SLIDER) || !["edit", "listbox", "combobox", "msctls_trackbar32"].contains(&class.as_str())
+    }
+
+    /// Left and right choose a slider, up and down move it.
+    fn arrow(&mut self, key: VIRTUAL_KEY) {
+        let n = self.state.shown;
+        match key {
+            VK_LEFT => self.select_band(Some(self.selected_band.map_or(n - 1, |i| (i + n - 1) % n))),
+            VK_RIGHT => self.select_band(Some(self.selected_band.map_or(0, |i| (i + 1) % n))),
+            _ => if let Some(i) = self.selected_band.filter(|i| self.state.has_gain(*i)) {
+                let step = if key == VK_UP { self.shape.0 } else { -self.shape.0 };
+                self.state.set_gain(i, self.state.speaker().bands[i].gain + step, false);
+                self.after_band(i);
+            },
+        }
     }
 
     fn command(&mut self, control: u16, code: u16) {
@@ -867,8 +945,10 @@ impl App {
             }
             id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER => self.set_row(control - 1, self.position(control) as f64 / PER_DB),
             id::PREAMP_SLIDER => {
+                let before = self.state.speaker().preamp;
                 self.state.set_preamp(self.position(control) as f64 / PER_DB, true);
                 let preamp = self.state.speaker().preamp;
+                if preamp != before { self.preamp_beep(2); }
                 self.set(id::PREAMP, &num::text(preamp));
                 if code != TB_THUMBTRACK { self.slide(control, (preamp * PER_DB).round() as i32); }
                 self.changed();
@@ -888,6 +968,7 @@ impl App {
         let step = self.wheel * delta as f64 / WHEEL_DELTA as f64;
         if control == id::PREAMP_SLIDER {
             self.state.set_preamp(self.state.speaker().preamp + step, true);
+            self.preamp_beep(2);
             self.fill_speaker();
         } else if matches!(control, id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER) {
             let step = if control == id::BALANCE_SLIDER { step * 0.05 } else { step };
@@ -1000,6 +1081,8 @@ impl App {
             id::SHORTCUT => self.open_shortcut(),
             id::EXPORT => self.open_export(),
             id::SAVE => self.save_dialog(),
+            id::HOTKEY => self.open_hotkey(),
+            id::DETACH | id::ATTACH => self.detach_volume(control == id::DETACH),
             id::RENAME => self.rename_dialog(),
             id::DELETE => self.delete(),
             id::IMPORT => self.import(),
@@ -1023,7 +1106,7 @@ impl App {
             id::DONATE | id::PAYPAL => self.open(PEACE),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
-            } else if matches!(control, id::COMMANDS | id::COMMANDS_ON | id::TEST | id::AUTOEQ | id::HOTKEY | id::SHORTCUT | id::EXPORT | id::SETTINGS | id::AUTOMATION | id::MIDI | id::PREDEFINED | id::DETACH) {
+            } else if matches!(control, id::TEST | id::AUTOEQ | id::SETTINGS | id::AUTOMATION | id::MIDI) {
                 self.not_ported(control);
             },
         }
@@ -1239,46 +1322,30 @@ impl App {
     }
 
     fn save_dialog(&mut self) {
+        if self.answers.as_ref().is_none_or(|a| a.is_empty()) { return self.open_save(); }
         let old = self.state.selected.clone();
-        if self.answers.is_some() {
-            if let Some(name) = self.ask_line("", "", &old) { self.save_as(&name); }
-            return;
+        if let Some(name) = self.ask_line("", "", &old) {
+            let key = self.state.keys.get(&name).cloned();
+            self.save_as(&name, key.as_deref());
         }
-        let t = |n| self.texts.get(n);
-        let c = &self.state.config;
-        let mut answer = [String::new(), String::new(), String::new(), String::new()];
-        let mut act = |h: HWND, control: u16, _| {
-            if control == form::OK { for (i, a) in answer.iter_mut().enumerate() { *a = win::text(form::item(h, 100 + i as u16)); } }
-            control == form::OK
-        };
-        let x = 23 + [210, 218, 208].map(|n| self.fonts.width(t(n), Font::Normal)).into_iter().max().unwrap_or(0).clamp(110, 250);
-        let mut f = Form::new(&self.fonts, t(222), (530, 300), &mut act);
-        f.label(0, 15, 15, 0, t(210));
-        f.edit(100, x, 12, 515 - x, &old);
-        f.label(0, 15, 42, 0, t(218));
-        f.edit(101, x, 38, 100, &c.id);
-        f.label(0, 15, 69, 0, t(213));
-        f.lines(102, (15, 89, 500, 135), &c.description.replace('|', "\r\n"));
-        f.label(0, 15, 235, 0, t(208));
-        f.edit(103, x, 232, 515 - x, &c.web_page);
-        f.button(form::OK, 15, 265, t(220));
-        f.button(form::CANCEL, 113, 265, t(2360));
-        let done = f.show(self.dialog_start());
-        self.dialog_done();
-        if !done { return; }
-        let [name, number, description, page] = answer;
-        let c = &mut self.state.config;
-        (c.id, c.description, c.web_page) = (number.trim().into(), description.trim().replace("\r\n", "|"), page.trim().into());
-        self.save_as(&name);
     }
 
-    fn save_as(&mut self, name: &str) {
+    /// True when the file was written.
+    fn save_as(&mut self, name: &str, key: Option<&str>) -> bool {
         let name = name.trim();
-        if !State::can_save(name) { return self.tell(self.texts.own("This name cannot be used for a file.", "Такое имя нельзя использовать для файла.")); }
-        if !self.state.allowed() { return self.fill_message(); }
-        if self.state.exists(name) && !self.ask(&self.texts.with(224, name)) { return; }
-        let result = self.state.save_as(name);
+        if !State::can_save(name) {
+            self.tell(self.texts.own("This name cannot be used for a file.", "Такое имя нельзя использовать для файла."));
+            return false;
+        }
+        if !self.state.allowed() {
+            self.fill_message();
+            return false;
+        }
+        if self.state.exists(name) && !self.ask(&self.texts.with(224, name)) { return false; }
+        let result = self.state.save_as(name, key);
+        let done = result.is_ok();
         self.after_file(name, result);
+        done
     }
 
     fn after_file(&mut self, name: &str, result: std::io::Result<()>) {
@@ -1307,7 +1374,7 @@ impl App {
         if !self.state.allowed() { return self.fill_message(); }
         if !self.ask(&self.texts.with(262, &name)) { return; }
         let result = store::recycle(&self.state.store.path(&name));
-        self.state.presets = self.state.store.presets();
+        self.state.list_presets();
         if result.is_ok() {
             self.state.selected.clear();
             self.state.changed = false;
@@ -1328,7 +1395,7 @@ impl App {
             if path != target {
                 if let Err(e) = std::fs::copy(&path, &target) { return self.after_file(&name, Err(e)); }
             }
-            self.state.presets = self.state.store.presets();
+            self.state.list_presets();
             return self.activate(&name);
         }
         if !self.state.import(&text) {
@@ -1462,108 +1529,6 @@ impl App {
 
     // ------------------------------------------------------------ tray and closing
 
-    fn notify_icon(&self, message: NOTIFY_ICON_MESSAGE) {
-        let mut d = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP, uCallbackMessage: TRAY, ..Default::default() };
-        if let Some(i) = &self.tray { d.hIcon = i.0; }
-        let text = format!("{SHORT} {}\r\n{}", env!("CARGO_PKG_VERSION"), self.state.title());
-        for (to, from) in d.szTip.iter_mut().take(127).zip(text.encode_utf16()) { *to = from; }
-        // SAFETY: the structure knows its size.
-        unsafe { let _ = Shell_NotifyIconW(message, &d); }
-    }
-
-    fn update_tray(&mut self) {
-        if self.tray.is_none() { return; }
-        self.tray = Some(self.tray_icon());
-        self.notify_icon(NIM_MODIFY);
-    }
-
-    fn tray_icon(&self) -> Icon {
-        let name = match (self.state.on, self.state.muted) { (true, false) => "red", (true, true) => "redmute", (false, false) => "off", (false, true) => "offmute" };
-        // SAFETY: plain call.
-        Icon::new(name, unsafe { GetSystemMetrics(SM_CXSMICON) })
-    }
-
-    fn hide(&mut self) {
-        self.finish_edit();
-        if self.answers.is_some() { return; }
-        if self.tray.is_none() {
-            self.tray = Some(self.tray_icon());
-            self.notify_icon(NIM_ADD);
-        }
-        // SAFETY: plain window calls.
-        unsafe {
-            if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_HIDE); }
-            for p in &self.panels { let _ = ShowWindow(p.hwnd, SW_HIDE); }
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
-        self.watch_visible(false);
-    }
-
-    fn reveal(&mut self) {
-        // SAFETY: plain window calls.
-        unsafe {
-            let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
-            if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_SHOWNA); }
-            for p in &self.panels { let _ = ShowWindow(p.hwnd, SW_SHOWNA); }
-            let _ = SetForegroundWindow(self.hwnd);
-        }
-        if self.tray.is_some() {
-            self.notify_icon(NIM_DELETE);
-            self.tray = None;
-        }
-        self.check_original();
-        self.watch();
-    }
-
-    fn tray_message(&mut self, event: u32) {
-        match event {
-            WM_LBUTTONUP => self.reveal(),
-            WM_RBUTTONUP => {
-                self.check_original();
-                self.tray_menu();
-            }
-            _ => {}
-        }
-    }
-
-    fn tray_menu(&mut self) {
-        const FIRST: usize = 1000;
-        let peace = |n| self.texts.with(n, SHORT);
-        // SAFETY: the menu is destroyed at the end, together with its submenu.
-        let choice = unsafe {
-            let (Ok(menu), Ok(presets)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
-            for (i, p) in self.state.presets.iter().enumerate() {
-                let _ = AppendMenuW(presets, if *p == self.state.selected { MF_CHECKED } else { MF_STRING }, FIRST + i, &HSTRING::from(p.replace('&', "&&")));
-            }
-            let _ = AppendMenuW(menu, MF_POPUP, presets.0 as usize, &HSTRING::from(self.texts.get(2040)));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, if self.state.muted { MF_CHECKED } else { MF_STRING }, 1, &HSTRING::from(self.texts.get(2020)));
-            let _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(peace(if self.state.on { 2011 } else { 2010 })));
-            let _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(self.texts.get(2036)));
-            let _ = AppendMenuW(menu, MF_STRING, 4, &HSTRING::from(self.texts.get(2038)));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, 5, &HSTRING::from(peace(2000)));
-            let _ = AppendMenuW(menu, MF_STRING, 6, &HSTRING::from(self.texts.get(2100)));
-            let p = win::cursor();
-            // Without this the menu stays when something else is clicked.
-            let _ = SetForegroundWindow(self.hwnd);
-            let choice = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, p.x, p.y, self.hwnd, None).0 as usize;
-            let _ = DestroyMenu(menu);
-            choice
-        };
-        match choice {
-            1 => self.click(if self.state.muted { id::SPEAKER_OFF } else { id::SPEAKER_ON }),
-            2 => self.click(if self.state.on { id::SWITCH_ON } else { id::SWITCH_OFF }),
-            // SAFETY: constant strings.
-            3 => unsafe { ShellExecuteW(None, None, w!("control.exe"), w!("mmsys.cpl,,0"), None, SW_SHOWNORMAL); },
-            4 => self.configurator(),
-            5 => self.reveal(),
-            6 => self.close(),
-            n if n >= FIRST => if let Some(name) = self.state.presets.get(n - FIRST).cloned() { self.activate(&name) },
-            _ => {}
-        }
-    }
-
     pub fn close(&mut self) {
         self.finish_edit();
         self.stop_editor();
@@ -1577,8 +1542,19 @@ impl App {
                 self.state.store.set("Window Main Y Position", &r.top.to_string());
             }
         }
-        if self.tray.is_some() { self.notify_icon(NIM_DELETE); }
+        self.hide_tray();
+        self.hotkeys.release(self.hwnd);
+        RESTART.set(self.restart);
         self.quit = true;
+    }
+
+    /// What only the running program does, not the windows of the tests.
+    fn go_live(&mut self) {
+        self.hotkeys.live = true;
+        self.hotkeys.take(self.hwnd);
+        if self.tray_active() { self.show_tray(); }
+        if self.state.settings.number("General", "Volume Show", 0.0) == 1.0 { self.open_volume(); }
+        self.fill_detached();
     }
 
     /// Every half second: moves the pre amplifying of a copy of the settings, then reports and ends.
@@ -1655,6 +1631,7 @@ impl App {
             id::SPEAKER_ON | id::MAIN_SPEAKER => t(26).into(),
             id::SPEAKER_OFF | id::MAIN_MUTED => t(25).into(),
             id::DETACH => t(24).into(),
+            id::ATTACH => t(23).into(),
             id::ALL_GAIN => t(45).into(),
             id::ALL_Q => t(46).into(),
             id::DELAY | id::DELAY_ARROWS => t(72).into(),
