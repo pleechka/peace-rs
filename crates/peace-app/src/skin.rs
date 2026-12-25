@@ -378,13 +378,7 @@ unsafe fn allow_dark(h: HWND, on: bool) {
 }
 
 /// Windows 10 build 18362 or later.
-fn dark_modes() -> bool {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    let (mut text, mut size) = ([0u16; 16], 32u32);
-    // SAFETY: the buffer has the stated size.
-    let found = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)) };
-    found.is_ok() && String::from_utf16_lossy(&text).trim_end_matches('\0').parse::<u32>().is_ok_and(|b| b >= 18362)
-}
+fn dark_modes() -> bool { win::windows_build().0 >= 18362 }
 
 /// The sliders of the main window, before `message`: `band` says which one it is, and `drawn` whether pictures may replace it.
 ///

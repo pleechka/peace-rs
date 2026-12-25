@@ -84,6 +84,7 @@ impl App {
         self.finish_edit();
         if self.answers.is_some() { return; }
         self.show_tray();
+        crate::log::write("Windows hidden");
         // SAFETY: plain window calls.
         unsafe {
             if !self.graph.is_invalid() { let _ = ShowWindow(self.graph, SW_HIDE); }
@@ -95,6 +96,7 @@ impl App {
 
     pub(super) fn reveal(&mut self) {
         if self.answers.is_some() { return; }
+        crate::log::write("Windows shown");
         // SAFETY: plain window calls.
         unsafe {
             let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });

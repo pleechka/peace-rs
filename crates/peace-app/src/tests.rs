@@ -1436,7 +1436,8 @@ fn tight_texts(panel: HWND, fonts: &win::Fonts) -> Vec<String> {
         let (r, kind) = (win::area_in(panel, h), win::style(h) & 0xF);
         let class = crate::skin::class(h);
         if class == "Button" && kind == 7 { return None; }
-        let text = if matches!(class.as_str(), "Button" | "Static") { win::text(h) } else { String::new() };
+        // Buttons with a picture only have a text for screen readers.
+        let text = if matches!(class.as_str(), "Button" | "Static") && !(class == "Button" && win::style(h) & 0x80 != 0) { win::text(h) } else { String::new() };
         let own = text.lines().map(|l| fonts.width(l, crate::layout::Font::Normal)).max().unwrap_or(0) + if class == "Button" && matches!(kind, 3 | 9) { 16 } else { 0 };
         // Texts with several lines or a fixed width wrap by themselves.
         let end = if r.bottom - r.top > 26 { r.right } else { r.right.max(r.left + own) };
@@ -1460,6 +1461,276 @@ fn the_look_windows_have_room_in_every_language() {
     for (language, _) in crate::lang::LANGUAGES {
         w.app(|a| { a.texts = crate::lang::Texts::new(language); a.open_look(); a.open_themes(); });
         for (kind, id) in [(Kind::Look, 101), (Kind::Themes, 101)] {
+            tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
+            w.app(|a| a.close_panel(kind));
+        }
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
+#[test]
+fn the_simple_interface() {
+    let mut w = Window::open("easy");
+    let full = win::client(w.h);
+    w.close();
+    fs::write(w.dir.join("peace.ini"), "[General]\r\nSelected Configuration=Rock\r\nProgram Mode=1\r\n").unwrap();
+    w.start("English");
+    let easy = win::client(w.h);
+    assert!(easy.right < full.right && easy.bottom < full.bottom);
+    w.app(|a| {
+        assert!(a.easy && a.item(id::SPEAKERS).is_none() && a.item(id::SETTINGS).is_none());
+        for i in a.items.keys() { a.tip_text(*i); }
+    });
+    // Frequencies are only shown.
+    assert!(win::style(w.item(band(0, id::FREQ))) & WS_DISABLED.0 != 0 && win::style(w.item(band(0, id::GAIN))) & WS_DISABLED.0 == 0);
+    w.choose("Dance");
+    assert_eq!(w.app(|a| a.state.selected.clone()), "Dance");
+    w.slide(band(1, id::SLIDER), -400, TB_THUMBPOSITION);
+    assert_eq!(w.text(band(1, id::GAIN)), "4");
+    w.click(id::SWITCH_ON);
+    assert!(!w.app(|a| a.state.on));
+    assert!(!win::text(w.h).contains("speaker") && win::text(w.h).contains("Dance"));
+    // Back to everything.
+    w.click(id::EXPERT);
+    w.check("the full interface");
+    assert_eq!((win::client(w.h).right, stored(&w.dir.join("peace.ini"), "General", "Program Mode").as_deref()), (full.right, Some("0")));
+    w.close();
+    w.start("English");
+    assert!(!w.app(|a| a.easy));
+}
+
+#[test]
+fn choosing_the_interface() {
+    use crate::window::notes::notes_id::*;
+    let mut w = Window::open("mode");
+    let ini = w.dir.join("peace.ini");
+    let value = |key: &str| stored(&ini, "General", key);
+    assert!(w.app(|a| a.choose_mode()));
+    w.press(Kind::Mode, CHECK);
+    w.press(Kind::Mode, EASY);
+    assert_eq!((w.app(|a| (a.easy, a.panels.len())), value("Program Mode").as_deref(), value("Check Newer Version").as_deref()), ((true, 0), Some("1"), Some("0")));
+    // The question comes again until it is switched off.
+    assert!(w.app(|a| a.choose_mode()));
+    w.press(Kind::Mode, HIDE);
+    w.press(Kind::Mode, FULL);
+    w.check("the full interface");
+    assert_eq!((value("Program Mode").as_deref(), value("Show Program Mode").as_deref()), (Some("0"), Some("0")));
+    assert!(!w.app(|a| a.choose_mode()));
+    // Closing it without a choice ends the program.
+    w.app(|a| { a.state.remember("General", "Show Program Mode", "1"); a.choose_mode() });
+    win::send(win::parent(w.part(Kind::Mode, EASY)), WM_CLOSE, 0, 0);
+    w.pump();
+    assert!(with(w.h, |_| ()).is_none(), "still open");
+    w.h = HWND::default();
+}
+
+#[test]
+fn news_about_windows_and_devices() {
+    use crate::window::notes::notes_id::*;
+    let w = Window::open("notes");
+    let ini = w.dir.join("peace.ini");
+    let open = |kind| w.app(|a| a.panels.iter().any(|p| p.kind == kind));
+    // The first start only remembers the version.
+    w.app(|a| a.check_windows((26100, 1)));
+    assert!(!open(Kind::Updated) && stored(&ini, "General", "Windows Build Number").as_deref() == Some("26100"));
+    w.app(|a| a.check_windows((26100, 1)));
+    assert!(!open(Kind::Updated));
+    w.app(|a| a.check_windows((26100, 2)));
+    let window = win::parent(w.part(Kind::Updated, HIDE));
+    assert!(win::children(window).iter().any(|h| win::text(*h).contains("26100.1") && win::text(*h).contains("26100.2")));
+    w.press(Kind::Updated, HIDE);
+    win::send(window, WM_CLOSE, 0, 0);
+    w.pump();
+    w.app(|a| a.check_windows((26200, 1)));
+    assert!(!open(Kind::Updated) && stored(&ini, "General", "Windows UBR Number").as_deref() == Some("1"));
+    // A device nobody has, so Equalizer APO is not there either.
+    let device = |guid: &str| w.app(|a| { (a.state.config.device, a.state.config.device_guid) = ("Phones".into(), guid.into()); a.check_device(); });
+    device("");
+    assert!(!open(Kind::NotInstalled));
+    device("{0}");
+    let window = win::parent(w.part(Kind::NotInstalled, HIDE));
+    assert!(win::children(window).iter().any(|h| win::text(*h).contains("Phones")));
+    w.press(Kind::NotInstalled, HIDE);
+    device("{0}");
+    assert!(!open(Kind::NotInstalled));
+    let now = win::windows_build();
+    assert!(now.0 > 10_000, "{now:?}");
+}
+
+#[test]
+fn a_newer_version() {
+    use crate::window::notes::{notes_id::*, Release};
+    let w = Window::open("newer");
+    let asset = |name: &str, digest: &str| format!(r#"{{"name":"{name}","digest":{digest},"browser_download_url":"https://github.com/pleechka/peace-rs/releases/download/v9.1/{name}"}}"#);
+    let hash = "ab".repeat(32);
+    let json = |assets: &[String]| format!(r#"{{"tag_name":"v9.1","assets":[{}],"body":"First line\nSecond line"}}"#, assets.join(","));
+    let r = Release::read(&json(&[asset("source.zip", "null"), asset("Peace-rs-Setup.exe", &format!("\"sha256:{hash}\"")), asset("notes.txt", "null")])).unwrap();
+    assert_eq!((r.version.as_str(), r.setup.as_ref().map(|s| (s.0.ends_with("/Peace-rs-Setup.exe"), s.1.as_str()))), ("9.1", Some((true, hash.as_str()))));
+    // Without a checksum or from elsewhere there is nothing to install.
+    assert!(Release::read(&json(&[asset("Peace-rs-Setup.exe", "null")])).unwrap().setup.is_none());
+    assert!(Release::read(&json(&[asset("Peace-rs-Setup.exe", &format!("\"sha256:{hash}\"")).replace("pleechka", "someone")])).unwrap().setup.is_none());
+    assert!(Release::read("{}").is_none() && Release::read("no answer").is_none());
+    w.app(|a| a.show_release(r));
+    assert_eq!(win::text(w.part(Kind::NewVersion, NOTES)), "First line\r\nSecond line");
+    w.press(Kind::NewVersion, DOWNLOAD);
+    let enabled = || win::style(w.part(Kind::NewVersion, DOWNLOAD)) & WS_DISABLED.0 == 0;
+    assert!(!enabled());
+    w.app(|a| { a.updates.tell(crate::window::notes::News::Progress(500, 1000)); a.read_news(); });
+    assert_eq!(win::send(w.part(Kind::NewVersion, BAR), PBM_GETPOS, 0, 0), 50);
+    assert!(win::text(w.part(Kind::NewVersion, STATUS)).contains("500"));
+    w.app(|a| { a.updates.tell(crate::window::notes::News::Failed); a.read_news(); });
+    assert!(enabled());
+    w.press(Kind::NewVersion, HIDE);
+    assert_eq!(stored(&w.dir.join("peace.ini"), "General", "Check Newer Version").as_deref(), Some("0"));
+    w.app(|a| { a.updates.tell(crate::window::notes::News::Ready("setup.exe".into())); a.read_news(); });
+    assert!(w.app(|a| a.panels.is_empty()));
+}
+
+#[test]
+fn properties_of_a_slider() {
+    use crate::window::notes::notes_id::*;
+    let mut w = Window::open("slider");
+    let type_in = |w: &Window, n: u16, text: &str| { win::set_text(w.part(Kind::Slider, TIPS + n), text); notify(w.part(Kind::Slider, TIPS + n), EN_KILLFOCUS); w.pump(); };
+    // Ctrl and a click on the slider.
+    win::send(w.item(band(2, id::SLIDER)), WM_LBUTTONDOWN, 9, 0);
+    w.pump();
+    type_in(&w, 0, "bass drum");
+    type_in(&w, 1, "\"");
+    w.answer(&["0x112233"]);
+    w.press(Kind::Slider, COLORS);
+    let tips = |w: &Window, i| [id::FREQ, id::SLIDER, id::Q].map(|p| w.app(|a| a.tip_text(band(i, p))).lines().nth(1).unwrap_or("").to_string());
+    assert_eq!((tips(&w, 2), tips(&w, 1)), (["bass drum".into(), "bass drum".into(), String::new()], Default::default()));
+    assert_eq!(w.app(|a| a.state.config.slider_props.clone()), [("Slider3 0", "bass drum"), ("Slider3 1", "\""), ("Slider3 3", "1122867")].map(|(k, v)| (k.to_string(), v.to_string())));
+    // They move with the slider and are still there the next time.
+    w.app(|a| { a.close_panel(Kind::Slider); a.select_band(Some(2)); });
+    w.click(id::BAND_RIGHT);
+    assert_eq!(tips(&w, 3)[0], "bass drum");
+    w.close();
+    w.start("English");
+    assert_eq!(tips(&w, 3), ["bass drum", "bass drum", ""]);
+    win::send(w.item(band(3, id::SLIDER)), WM_LBUTTONDOWN, 9, 0);
+    w.pump();
+    assert_eq!(win::text(w.part(Kind::Slider, TIPS)), "bass drum");
+    w.press(Kind::Slider, COLORS + 10);
+    type_in(&w, 0, "");
+    type_in(&w, 1, "");
+    assert!(w.app(|a| a.state.config.slider_props.is_empty()));
+}
+
+#[test]
+fn translating() {
+    use crate::window::{settings::settings_id::LANGUAGE, translate::translate_id::*};
+    let w = Window::open("translate");
+    settings_tab(&w, 1);
+    let start = Instant::now();
+    w.press(Kind::Settings, crate::window::settings::settings_id::TRANSLATE);
+    println!("the translation window opens in {:?}", start.elapsed());
+    let p = |id| w.part(Kind::Translate, id);
+    let count = |id| win::send(p(id), LB_GETCOUNT, 0, 0);
+    assert!(count(LINES_FROM) > 1500 && count(LINES_TO) == 0);
+    assert!(win::style(p(NEW)) & WS_DISABLED.0 != 0);
+    w.answer(&["Kling/on"]);
+    w.press(Kind::Translate, CREATE);
+    assert_eq!((win::text(p(TO)), win::send(w.part(Kind::Settings, LANGUAGE), CB_GETCOUNT, 0, 0)), ("Klingon".into(), crate::lang::LANGUAGES.len() as isize + 1));
+    // Finds the text and translates it.
+    let find = |words: &str, which: u16| { win::set_text(p(WORDS), words); w.press(Kind::Translate, SEARCH + which); win::text(p(CURRENT)) };
+    assert_eq!(find("0033 freq", 0), "Frequencies");
+    win::set_text(p(NEW), " Hz mey' ");
+    assert_eq!(find("done", 0), "Done");
+    assert_eq!((count(LINES_TO), w.read("Klingon.plf")), (1, "33 = Hz mey'\r\n".into()));
+    let (next, back) = (find("done", 1), find("done", 2));
+    assert!(next.to_lowercase().contains("done") && back == "Done");
+    // Another line of the left list, then the one that is translated already.
+    win::send(p(LINES_FROM), LB_SETCURSEL, 3, 0);
+    notify(p(LINES_FROM), LBN_SELCHANGE);
+    w.pump();
+    win::set_text(p(NEW), "four");
+    win::send(p(LINES_TO), LB_SETCURSEL, 0, 0);
+    notify(p(LINES_TO), LBN_SELCHANGE);
+    w.pump();
+    assert_eq!((win::text(p(CURRENT)), win::text(p(NEW)), count(LINES_TO)), ("Frequencies".into(), "Hz mey'".into(), 2));
+    w.press(Kind::Translate, CHECK);
+    // Copies keep everything, and a name is only given once.
+    w.answer(&["Klingon"]);
+    w.press(Kind::Translate, COPY);
+    w.answer(&["Klingon 2"]);
+    w.press(Kind::Translate, COPY);
+    assert_eq!(w.read("Klingon 2.plf"), w.read("Klingon.plf"));
+    // Those of the program stay as they are.
+    w.pick(Kind::Translate, TO, 6);
+    notify(p(TO), CBN_SELCHANGE);
+    w.pump();
+    assert!(count(LINES_TO) > 1000 && win::style(p(NEW)) & WS_DISABLED.0 != 0);
+    w.app(|a| a.close_panel(Kind::Translate));
+    assert_eq!(stored(&w.dir.join("peace.ini"), "General", "Translation Language").as_deref(), Some("German"));
+    // The new language can be chosen at once.
+    let i = (0..).find(|i| { win::send(w.part(Kind::Settings, LANGUAGE), CB_SETCURSEL, *i, 0); win::text(w.part(Kind::Settings, LANGUAGE)) == "Klingon" }).unwrap();
+    assert_eq!(i, crate::lang::LANGUAGES.len());
+    notify(w.part(Kind::Settings, LANGUAGE), CBN_SELCHANGE);
+    w.pump();
+    assert!(w.app(|a| a.texts.get(33) == "Hz mey'" && a.controls.iter().any(|c| c.0.text == "Hz mey'")));
+    // What is translated in the language of the program shows up when the window closes.
+    w.app(|a| { a.state.remember("General", "Translation Language", "Klingon"); a.open_translate(); });
+    assert_eq!(find("0033", 0), "Hz mey'");
+    win::set_text(p(NEW), "Hz");
+    w.app(|a| a.close_panel(Kind::Translate));
+    assert!(w.app(|a| a.controls.iter().any(|c| c.0.text == "Hz")));
+}
+
+#[test]
+fn a_window_for_screen_readers() {
+    let mut w = Window::open("spoken");
+    w.close();
+    fs::write(w.dir.join("peace.ini"), "[General]\r\nSelected Configuration=Rock\r\nVisual Impaired=1\r\n").unwrap();
+    w.start("English");
+    w.check("texts instead of pictures");
+    assert_eq!((w.text(id::SWITCH_ON), win::text(w.h)), ("Peace-rs is on".into(), "Peace-rs".into()));
+    let filter = band(0, id::FILTER);
+    assert_eq!(w.text(filter), w.app(|a| a.texts.get(3200)));
+    win::send(w.h, WM_APP + 10, filter as usize, 0);
+    assert_eq!(w.text(filter), "Disabled");
+    w.click(id::SWITCH_ON);
+    assert!(!w.app(|a| a.state.on) && win::style(w.item(id::SWITCH_OFF)) & WS_VISIBLE.0 != 0);
+    // No button without a text.
+    w.app(|a| for (i, h) in &a.controls { if i.class == crate::layout::Class::Button { assert!(!win::text(*h).is_empty(), "{i:?}"); } });
+    w.app(|a| { a.state.remember("General", "Visual Impaired", "0"); a.read_settings(); a.rebuild(); });
+    w.check("pictures again");
+    assert!(win::send(w.item(filter), BM_GETIMAGE, 0, 0) != 0 && win::send(w.item(id::GRAPH), BM_GETIMAGE, 0, 0) != 0);
+}
+
+#[test]
+fn the_trace_log() {
+    use crate::window::settings::settings_id::*;
+    let w = Window::open("trace");
+    let file = crate::log::path().unwrap();
+    let set = |on: usize| { settings_tab(&w, 5); win::send(w.part(Kind::Settings, TRACE), BM_SETCHECK, on, 0); w.press(Kind::Settings, SAVE); };
+    set(1);
+    w.choose("Vocal");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.lines().any(|l| l.ends_with("Selected configuration Vocal")), "{text}");
+    set(0);
+    assert!(!file.exists());
+}
+
+#[test]
+fn small_windows_have_room_in_every_language() {
+    use crate::window::notes::{notes_id::*, Release};
+    let w = Window::open("notes room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| {
+            a.texts = crate::lang::Texts::new(language);
+            a.state.remember("General", "Windows Build Number", "1");
+            a.choose_mode();
+            a.check_windows((26200, 12345));
+            (a.state.config.device, a.state.config.device_guid) = ("Headphones (a sound device)".into(), "{0}".into());
+            a.check_device();
+            a.show_release(Release { version: "10.20".into(), notes: String::new(), setup: None });
+            a.open_slider(0);
+            a.open_translate();
+        });
+        for (kind, id) in [(Kind::Mode, EASY), (Kind::Updated, HIDE), (Kind::NotInstalled, HIDE), (Kind::NewVersion, HIDE), (Kind::Slider, TIPS), (Kind::Translate, 101)] {
             tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
             w.app(|a| a.close_panel(kind));
         }

@@ -1,6 +1,6 @@
 //! The settings window. Its fields are tables: where they are, what they mean and how Peace stores them.
 use super::*;
-use crate::{hotkey::{self, program_keys}, lang::LANGUAGES, panel::{Event, Kind, Panel}, password, sound};
+use crate::{hotkey::{self, program_keys}, panel::{Event, Kind, Panel}, password, sound};
 use std::path::Path;
 
 /// Fields of tab `n` have numbers from `1000 * n`.
@@ -186,7 +186,6 @@ const FONTS: [&str; 27] = [
     "Lucida Console", "Lucida Sans", "Lucida Sans Typewriter", "Microsoft Sans Serif", "Nirmala UI", "Palatino Linotype", "Segoe Print", "Segoe UI", "Sitka Banner", "Sylfaen", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana",
 ];
 /// What is not there yet is shown, but cannot be used.
-const LATER: [u16; 9] = [SHOW_MODE, NEWER, NEWER_WHEN, WINDOWS_UPDATED, DEVICE_WARNING, IMPAIRED, TRACE, LOG, TRANSLATE];
 const KEPT: &str = "Peace-rs automatic configurations backup";
 
 /// What the window knows beyond its fields.
@@ -265,7 +264,6 @@ impl App {
             a.build_hotkeys(p);
             a.build_buttons(p);
             make_room(p);
-            for id in LATER { p.enable(id, false); }
         });
         let ini = self.state.settings.clone();
         self.fill_settings(&|section, key, default| ini.get(section, key).unwrap_or(default).to_string());
@@ -374,7 +372,8 @@ impl App {
             (SAVE, 10, 1500, t(1502).into()), (CANCEL, 104, 1510, t(1512).into()), (HELP, 198, 1550, two(1552, 702)), (SHORTCUT, 295, 1420, self.texts.with(1421, SHORT)),
             (STARTUP, 389, 1430, self.texts.with(1431, SHORT)), (TRANSLATE, 609, 1440, t(1441).into()), (LOOK, 706, 1410, t(1412).into()), (DEFAULTS, 803, 1400, t(1402).into()),
         ] { p.button(id, x, 375, 87.max(p.width(t(text)) + 4), t(text), &tip); }
-        let names: Vec<&str> = LANGUAGES.iter().map(|l| l.0).collect();
+        let names = self.languages();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let current = names.iter().position(|n| *n == self.texts.language()).unwrap_or(0);
         p.combo(LANGUAGE, 487, 376, 114, &names, current, t(501));
     }
@@ -544,7 +543,7 @@ impl App {
     }
 
     /// Everything the running program keeps from the settings.
-    pub(super) fn read_settings(&mut self) {
+    pub fn read_settings(&mut self) {
         let ini = &self.state.settings;
         self.sizes = Sizes::from_settings(ini);
         self.wheel = ini.number(C, "Mousewheel Value", 1.0);
@@ -552,6 +551,10 @@ impl App {
         self.clip_step = ini.number(G, "Pre Amplifying Hotkey Step", 1.0).abs().max(0.1);
         self.confirm = ini.number(G, "Confirm Configuration", 2.0) as i32;
         self.esc_to_tray = ini.number(G, "Esc To Tray", 0.0) == 1.0;
+        self.easy = ini.number(G, "Program Mode", 0.0) == 1.0;
+        self.spoken = ini.number(G, "Visual Impaired", 0.0) == 1.0;
+        let trace = ini.number(G, "Trace Log", 0.0) == 1.0;
+        if std::mem::replace(&mut self.trace, trace) != trace { crate::log::switch(trace); }
         let font = (ini.number(G, "Font Size", 8.5).clamp(4.0, 15.0), ini.string(G, "Configuration Font"));
         if font != self.font {
             self.fonts = Rc::new(Fonts::new(font.0, &font.1));
@@ -613,6 +616,8 @@ impl App {
             (STARTUP, 0) => self.toggle_startup(),
             (DEFAULTS, 0) => self.default_settings(),
             (LOOK, 0) => self.open_look(),
+            (TRANSLATE, 0) => self.open_translate(),
+            (LOG, 0) => if let Some(f) = crate::log::path().filter(|f| f.exists()) { self.open(PCWSTR(HSTRING::from(f.as_os_str()).as_ptr())) },
             (LANGUAGE, CHOSEN) => self.choose_language(),
             (TRAY_ON, 0) => self.fill_dependent(),
             (id, 0 | CHOSEN) if (KEYS_AT + 10..KEYS_AT + 60).contains(&id) => self.keep_modifier((id - KEYS_AT) / 10),
@@ -681,9 +686,10 @@ impl App {
     }
 
     fn choose_language(&mut self) {
-        let Some(name) = self.panel(Kind::Settings).and_then(|p| LANGUAGES.get(p.chosen(LANGUAGE))).map(|l| l.0) else { return };
-        let before = LANGUAGES.iter().position(|l| l.0 == self.texts.language()).unwrap_or(0);
-        if name == LANGUAGES[before].0 { return; }
+        let names = self.languages();
+        let Some(name) = self.panel(Kind::Settings).and_then(|p| names.get(p.chosen(LANGUAGE))) else { return };
+        let before = names.iter().position(|n| n == self.texts.language()).unwrap_or(0);
+        if *name == names[before] { return; }
         let question = format!("{}\n\n{}", self.texts.with(502, name).replace("$2", SHORT), self.texts.get(503));
         if !self.changes().is_empty() && !self.ask(&question) {
             if let Some(p) = self.panel(Kind::Settings) { p.choose(LANGUAGE, before); }
@@ -692,7 +698,7 @@ impl App {
         self.state.remember(G, "Language", name);
         // Texts in the open windows would stay in the old language.
         while let Some(kind) = self.panels.iter().map(|p| p.kind).find(|k| *k != Kind::Volume) { self.close_panel(kind); }
-        self.texts = Texts::new(name);
+        self.texts = Texts::open(name, &self.state.store.dir);
         self.rebuild();
         self.open_settings();
     }
@@ -794,7 +800,7 @@ impl App {
         self.tell(&self.texts.with(1478, &folder.display().to_string()));
         self.close_panel(Kind::Settings);
         self.state.reload();
-        self.texts = Texts::new(self.state.settings.get(G, "Language").unwrap_or("English"));
+        self.texts = Texts::open(self.state.settings.get(G, "Language").unwrap_or("English"), &self.state.store.dir);
         self.settings_changed();
         self.reload();
     }

@@ -137,7 +137,7 @@ impl App {
         if self.panel(kind).is_none() {
             let place = |axis| self.state.settings.number("General", &format!("Window {} {axis} Position", kind.name()), -1.0) as i32;
             let stored = (place("X"), place("Y"));
-            let at = if kind.name().is_empty() { let p = win::cursor(); Some((p.x + 5, p.y - 5)) } else { (stored != (-1, -1)).then_some(stored) };
+            let at = if kind == Kind::Slider { let p = win::cursor(); Some((p.x + 16, p.y + 16)) } else if kind.at_mouse() { let p = win::cursor(); Some((p.x + 5, p.y - 5)) } else { (stored != (-1, -1)).then_some(stored) };
             let p = Panel::new(self.hwnd, self.fonts.clone(), crate::panel::Setup { kind, title, size, at, icon: self.icon.0 });
             self.tip_times(p.tips);
             build(self, &p);
@@ -147,6 +147,9 @@ impl App {
     }
 
     pub fn close_panel(&mut self, kind: Kind) {
+        if self.panel(kind).is_none() { return; }
+        if kind == Kind::Translate { self.translation_closed(); }
+        if kind == Kind::NewVersion { self.stop_download(); }
         let Some(i) = self.panels.iter().position(|p| p.kind == kind) else { return };
         let p = self.panels.remove(i);
         let r = win::window_rect(p.hwnd);
@@ -169,6 +172,8 @@ impl App {
             Kind::Hotkey | Kind::Save => self.key_event(e),
             Kind::Settings | Kind::SliderKeys => self.settings_event(e),
             Kind::Look | Kind::Themes => self.look_event(e),
+            Kind::Translate => self.translate_event(e),
+            Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider => self.notes_event(e),
         }
     }
 

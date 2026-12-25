@@ -41,7 +41,7 @@ pub mod id {
         DEVICES CONFIGURATOR EFFECTS EFFECTS_ON COMMANDS COMMANDS_ON GRAPH TEST MORE LESS BAND_LEFT BAND_RIGHT PREDEFINED PRESETS
         METER NO_PEAK PEAK ANTICLIP ANTICLIP_LABEL VOLUME_METER MAIN_SPEAKER MAIN_MUTED VOLUME VOLUME_LABEL MUTED_LABEL TASKBAR TASKBAR_LABEL
         SAVE HOTKEY RENAME DELETE SHORTCUT EXPORT AUTOMATION MIDI SETTINGS HELP TRAY DONE WIDE_LIST SMALL
-        LABEL METER_LABEL BALANCE BALANCE_SLIDER BASS BASS_SLIDER TREBLE TREBLE_SLIDER
+        LABEL METER_LABEL BALANCE BALANCE_SLIDER BASS BASS_SLIDER TREBLE TREBLE_SLIDER EXPERT
     }
     /// Controls of slider `n` have the numbers `BANDS + 8 * n + part`.
     pub const BANDS: u16 = 1000;
@@ -89,6 +89,10 @@ pub struct Params<'a> {
     pub level: bool,
     /// Only the list and three buttons.
     pub small: bool,
+    /// Only what belongs to sliders and configurations.
+    pub easy: bool,
+    /// Pictures that can be clicked are buttons with a text, for screen readers.
+    pub spoken: bool,
     /// Balance, bass and treble below the pre amplifying.
     pub rows: [bool; 3],
     pub sizes: Sizes,
@@ -115,6 +119,7 @@ const ROW: i32 = 28;
 struct Builder<'a> {
     items: Vec<Item>,
     line: i32,
+    spoken: bool,
     width_of: &'a dyn Fn(&str, Font) -> i32,
 }
 
@@ -133,6 +138,12 @@ impl Builder<'_> {
     fn stretched(&mut self, id: u16, x: i32, y: i32, (w, h): (i32, i32), visible: bool) {
         self.add(id, Class::Static, (x, y, w, h), visible, 0x14E, 0, Font::Normal, "");
     }
+    /// A picture that acts like a button.
+    fn switch(&mut self, id: u16, x: i32, y: i32, size: (i32, i32), visible: bool, text: &str) {
+        if self.spoken { return self.image(id, x, y, size, visible, text); }
+        if matches!(id, id::SPEAKER_OFF) { return self.stretched(id, x, y, (size.0, 19), visible); }
+        self.picture(id, x, y, size, visible);
+    }
     fn picture(&mut self, id: u16, x: i32, y: i32, (w, h): (i32, i32), visible: bool) {
         self.add(id, Class::Static, (x, y, w, h), visible, 0x10E, 0, Font::Normal, "");
     }
@@ -144,7 +155,7 @@ impl Builder<'_> {
     }
     /// A button with a picture; the text is for screen readers.
     fn image(&mut self, id: u16, x: i32, y: i32, (w, h): (i32, i32), visible: bool, text: &str) {
-        self.add(id, Class::Button, (x, y, w, h), visible, 0x0001_0080, 0, Font::Normal, text);
+        self.add(id, Class::Button, (x, y, w, h), visible, if self.spoken { 0x0001_0000 } else { 0x0001_0080 }, 0, Font::Normal, text);
     }
 }
 
@@ -156,11 +167,13 @@ pub fn flat(control: u16) -> bool {
 
 pub fn build(p: &Params) -> Layout {
     use id::*;
-    let (s, t) = (p.sizes, |n| p.texts.get(n));
-    let mut b = Builder { items: Vec::new(), line: 20, width_of: p.width_of };
-    if p.small { return small(p, b); }
+    let (mut s, easy, t) = (p.sizes, p.easy, |n| p.texts.get(n));
+    let mut b = Builder { items: Vec::new(), line: 20, spoken: p.spoken, width_of: p.width_of };
+    if p.small && !easy { return small(p, b); }
+    if easy { s.list_w = 200; }
+    let wide_list = p.wide_list && !easy;
     let n = p.bands as i32;
-    let shift = if p.wide_list { 10 + s.list_w } else { 0 };
+    let shift = if wide_list { 10 + s.list_w } else { 0 };
     let (left, preamp_slider) = (5 + shift, 210 + shift);
     // In a few languages the names of the rows are longer than Peace leaves space for.
     let text_w = |text: &str| (p.width_of)(text, Font::Normal) - 8;
@@ -168,31 +181,32 @@ pub fn build(p: &Params) -> Layout {
     let longest = gains.iter().map(String::as_str).chain([33, 37, 38, 39].map(t)).map(text_w).max().unwrap_or(0);
     let bands_x = shift + 80.max(longest + 2);
     let right_w = s.device_w.max(185);
-    let least = 570 + s.list_w;
+    let least = if easy { 470 } else { 570 } + s.list_w;
     let mut thumb = s.thumb;
-    let width_with = |thumb| bands_x + n * (thumb + 18 + s.step) + 10 + right_w + 10;
+    let width_with = |thumb| bands_x + n * (thumb + 18 + s.step) + 10 + if easy { thumb + 18 } else { right_w + 10 };
     while thumb > 15 && width_with(thumb) > p.screen.0.max(least) { thumb -= 1; }
     let (band_w, col) = (thumb + 18, thumb + 18 + s.step);
     let width = width_with(thumb).max(least);
-    let space = width - width_with(thumb);
+    let space = if easy { 0 } else { width - width_with(thumb) };
 
     let height_with = |top: i32, line: i32, lines: f64| top + s.slider + (lines * line as f64).round() as i32 + s.list_h + 10;
     let rows = p.rows.iter().filter(|r| **r).count() as i32 * ROW;
-    let squeezed = s.list_h <= 145 || height_with(60 + rows, 20, 5.5) > p.screen.1;
+    let squeezed = !easy && (s.list_h <= 145 || height_with(60 + rows, 20, 5.5) > p.screen.1);
     let (top, line, margin) = if squeezed { (48 + rows, 17, 1) } else { (60 + rows, 20, 10) };
-    let height = height_with(top, line, if squeezed { 4.5 } else { 5.5 });
+    let height = height_with(top, line, if easy { 3.5 } else if squeezed { 4.5 } else { 5.5 });
     b.line = line;
     let frac = |lines: f64| (lines * line as f64) as i32;
 
     // Explanation, icon and switch.
     let (switch_x, switch_y, switch) = if s.switch == 1 { (width - 140, 17, (70, 21)) } else { (width - 140, 17, (73, 24)) };
     // An error takes the place of the explanation. With the long list Peace explains the list there.
-    let (text_x, text) = if p.wide_list { (29, 201) } else { (5, 30) };
+    let (switch_x, switch_y) = if easy { (width - switch.0 - 10, 6) } else { (switch_x, switch_y) };
+    let (text_x, text) = if wide_list { (29, 201) } else { (5, 30) };
     b.add(ERROR, Class::Static, (text_x, 5, switch_x - 5 - text_x, line), false, 0x0002_0100, 0, Font::Normal, "");
     b.label(EXPLANATION, text_x, 5, 0, t(text));
     b.picture(ICON, width - 54, 3, (48, 48), true);
-    b.picture(SWITCH_ON, switch_x, switch_y, switch, true);
-    b.picture(SWITCH_OFF, switch_x, switch_y, switch, false);
+    b.switch(SWITCH_ON, switch_x, switch_y, switch, true, &p.texts.with(53, "Peace-rs"));
+    b.switch(SWITCH_OFF, switch_x, switch_y, switch, false, &p.texts.with(54, "Peace-rs"));
 
     // Pre amplifying.
     let preamp_w = (bands_x + n * col - preamp_slider - 30).min(600);
@@ -216,14 +230,14 @@ pub fn build(p: &Params) -> Layout {
     for (y, text) in [
         (top + 3, t(33).to_string()), (top + 25, gains[0].clone()), (top + 13 + s.slider / 2, gains[1].clone()),
         (top + s.slider - 1, gains[2].clone()), (below + 3, t(37).into()), (below + line + 3, t(38).into()), (below + 2 * line + 3, t(39).into()),
-    ] {
+    ].into_iter().take(if easy { 5 } else { 7 }) {
         b.label(LABEL, left.min(bands_x - 1 - text_w(&text)), y, 0, &text);
     }
-    b.picture(SPEAKER_ON, left + 148, 25, (19, 21), true);
-    b.stretched(SPEAKER_OFF, left + 148, 25, (19, 19), false);
+    b.switch(SPEAKER_ON, left + 148, 25, (19, 21), true, t(26));
+    b.switch(SPEAKER_OFF, left + 148, 25, (19, 21), false, t(25));
     let end = bands_x + n * col;
-    b.image(DETACH, end + 4, 25, MINI, true, "");
-    b.image(ATTACH, end + 4, 25, MINI, false, "");
+    b.image(DETACH, end + 4, 25, MINI, true, t(24));
+    b.image(ATTACH, end + 4, 25, MINI, false, t(23));
 
     // Sliders.
     for i in 0..p.bands {
@@ -243,8 +257,8 @@ pub fn build(p: &Params) -> Layout {
     b.edit(DELAY, after + 1, below + line + 1, delay_w);
     b.button(DELAY_UNIT, after + delay_w + 1, below + line + 1, (185 - delay_w - 32, line), t(70));
     b.add(DELAY_ARROWS, Class::UpDown, (after + 32, below + line + 1, 18, line), true, 0x0000_01A6, 0, Font::Normal, "");
-    b.image(GEQ_OFF, end, below + 2 * line + 1, (band_w, line - 1), true, "GEQ");
-    b.image(GEQ_ON, end, below + 2 * line + 1, (band_w, line - 1), false, "GEQ");
+    b.image(GEQ_OFF, end, below + 2 * line + 1, (band_w, line - 1), true, if p.spoken { t(78) } else { "GEQ" });
+    b.image(GEQ_ON, end, below + 2 * line + 1, (band_w, line - 1), false, if p.spoken { t(79) } else { "GEQ" });
     b.button(IMPORT, after, below + 2 * line + 1, (BUTTON.0 - 2, line - 1), t(55));
     b.image(AUTOEQ, after + BUTTON.0 + gap, below + 2 * line + 1, (66, line - 1), true, t(6999));
 
@@ -266,7 +280,7 @@ pub fn build(p: &Params) -> Layout {
     let (list_w, list_h) = (right_w - MINI.0 - 5, s.slider - MINI.1 - 4 * (BUTTON.1 + 4) - 38);
     let mut y = top + 20 + 2 * (BUTTON.1 + 5);
     let side = space + x + list_w + 5;
-    b.add(LABEL, Class::Static, (x, y, (text_w(t(150)) + 8).min(side - x - 4), line), true, 0x4100, 0, Font::Normal, t(150));
+    if !easy { b.add(LABEL, Class::Static, (x, y, (text_w(t(150)) + 8).min(side - x - 4), line), true, 0x4100, 0, Font::Normal, t(150)); }
     b.image(SPEAKER_TOGGLE, side, y, MINI, true, t(144));
     let step = if s.slider <= 250 { y += 15; 2 } else { y += 17; 5 } + MINI.1;
     b.add(SPEAKERS, Class::List, (x, y, list_w + space, list_h), true, 0x0021_0801, 0x200, Font::Normal, "");
@@ -276,8 +290,11 @@ pub fn build(p: &Params) -> Layout {
     b.image(SPEAKER_COPY, side, y + (3.5 * step as f64) as i32, MINI, true, t(148));
     b.image(SPEAKER_PASTE, side, y + (4.5 * step as f64) as i32, MINI, true, t(149));
     let y = top + 20 + 2 * (BUTTON.1 + 4) + list_h;
-    b.add(DEVICES, Class::Combo, (x, y + 23, right_w + space - 20, 400), true, 0x0021_0003, 0, Font::Normal, "");
-    b.button(CONFIGURATOR, x + right_w + space - 20, y + 21, (20, BUTTON.1 - 2), "D");
+    // The simple interface has it beside a text that is long in some languages.
+    let devices_from = (width - right_w - 10).max(34 + text_w(t(201)) + 8);
+    let (devices_x, devices_y, devices_w) = if easy { (devices_from, below + line * 3 / 2, width - 30 - devices_from) } else { (x, y + 23, right_w + space - 20) };
+    b.add(DEVICES, Class::Combo, (devices_x, devices_y, devices_w, 400), true, 0x0021_0003, 0, Font::Normal, "");
+    b.button(CONFIGURATOR, devices_x + devices_w, devices_y - if easy { 1 } else { 2 }, (20, BUTTON.1 - 2), if p.spoken { "Device selector / Configurator" } else { "D" });
 
     // Other windows, and the buttons under the sliders.
     let y = below - 2 * (BUTTON.1 + 5);
@@ -293,58 +310,70 @@ pub fn build(p: &Params) -> Layout {
     b.image(BAND_RIGHT, after + 2 * (MINI.0 + 5) + 31 + gap, below + 1, (25, MINI.1), true, t(88));
 
     // Configurations.
-    let mut y = below + frac(if squeezed { 2.5 } else { 3.5 });
-    if p.wide_list {
-        b.button(PREDEFINED, 5, 1, (20, 20), "+");
+    let mut y = below + frac(if easy { 1.5 } else if squeezed { 2.5 } else { 3.5 });
+    let plus = if p.spoken { t(279) } else { "+" };
+    if wide_list {
+        b.button(PREDEFINED, 5, 1, (20, 20), plus);
     } else if !squeezed {
-        b.button(PREDEFINED, 10, y - 4, (20, 20), "+");
-        b.label(LABEL, 34, y, 0, t(200));
+        b.button(PREDEFINED, 10, y - 4, (20, 20), plus);
+        b.label(LABEL, 34, y, 0, t(if easy { 201 } else { 200 }));
     }
     y += line;
-    let list = if p.wide_list { (10, 25, s.list_w, height - 25) } else { (10, y, s.list_w, s.list_h) };
+    let list = if wide_list { (10, 25, s.list_w, height - 25) } else { (10, y, s.list_w, s.list_h) };
     b.add(PRESETS, Class::List, list, true, 0x0031_0001, 0x200, Font::List, "");
 
     // Level bars and Windows volume.
     let list_end = 10 + s.list_w + 5;
     if p.level {
-        let mx = list_end + 40;
+        let mx = list_end + if easy { 10 } else { 40 };
         let my = y + if squeezed { 1 } else { 2 } * BUTTON.1 + 17;
         let mw = (width - 10 - BUTTON.0 - 10 - mx - 150).min(800);
         let half = (mx as f64 + mw as f64 / 2.0 - 8.5) as i32;
         // A long caption in a narrow window would run into the "50%". It moves a little to the left,
         // or gets a line of its own above; where there is no space for that, the "50%" is left out.
         let room = (half - 6 - (p.width_of)(t(550), Font::Normal) + 8).min(mx);
-        let fits = room >= list_end + 28;
-        b.label(METER_LABEL, if fits { room } else { mx }, if fits || squeezed { my - 17 } else { my - 30 }, 0, t(550));
-        if fits || !squeezed { b.label(LABEL, half, my - 17, 0, "50%"); }
+        let fits = easy || room >= list_end + 28;
+        b.label(METER_LABEL, if fits && !easy { room } else { mx }, if fits || squeezed { my - 17 } else { my - 30 }, 0, t(550));
+        if !easy && (fits || !squeezed) { b.label(LABEL, half, my - 17, 0, "50%"); }
         b.label(LABEL, (mx as f64 + mw as f64 - 25.5) as i32, my - 17, 0, "100%");
         b.add(METER, Class::Level, (mx, my, mw, 16), true, 0, 0, Font::Normal, "");
         b.stretched(NO_PEAK, mx + mw + 2, my, (16, 16), true);
         b.stretched(PEAK, mx + mw + 2, my, (16, 16), false);
-        b.add(ANTICLIP, Class::Button, (mx + mw + 18, my, 16, 16), true, 0x0001_0003, 0, Font::Normal, "");
-        b.label(ANTICLIP_LABEL, mx + mw + 35, my + 1, 0, t(560));
+        // Screen readers want the text in the control.
+        let mut check = |id: u16, label: u16, y: i32, text: &str| {
+            let w = (p.width_of)(text, Font::Normal) + 16;
+            b.add(id, Class::Button, (mx + mw + 18, y, if p.spoken { w } else { 16 }, 16), true, 0x0001_0003, 0, Font::Normal, if p.spoken { text } else { "" });
+            if !p.spoken { b.label(label, mx + mw + 35, y + 1, 0, text); }
+        };
+        check(ANTICLIP, ANTICLIP_LABEL, my, t(560));
+        check(TASKBAR, TASKBAR_LABEL, my + 17, t(565));
         b.add(VOLUME_METER, Class::Level, (mx, my + 20, mw, 8), true, 0, 0, Font::Normal, "");
-        b.picture(MAIN_SPEAKER, mx + 4, my + 31, (19, 21), true);
-        b.picture(MAIN_MUTED, mx + 4, my + 31, (19, 21), false);
+        b.switch(MAIN_SPEAKER, mx + 4, my + 31, (19, 21), true, t(26));
+        b.switch(MAIN_MUTED, mx + 4, my + 31, (19, 21), false, t(25));
         // Clipped, or it would cover the last line of the bar above.
         b.add(VOLUME, Class::Slider, (mx + 24, my + 27, mw - 22, 28), true, 0x0400_0445, 0, Font::Normal, "");
         b.label(VOLUME_LABEL, mx + mw + 1, my + 37, 100, "0%");
         b.label(MUTED_LABEL, mx + mw + 30, my + 37, 120, "");
-        b.add(TASKBAR, Class::Button, (mx + mw + 18, my + 17, 16, 16), true, 0x0001_0003, 0, Font::Normal, "");
-        b.label(TASKBAR_LABEL, mx + mw + 35, my + 18, 0, t(565));
     }
 
     // Buttons right of the list.
     for (i, (id, text)) in [(SAVE, 220), (HOTKEY, 230), (RENAME, 240), (DELETE, 260), (SHORTCUT, 320), (EXPORT, 300)].into_iter().enumerate() {
-        b.button(id, list_end + i as i32 * (BUTTON.0 + 5), y, BUTTON, t(text));
+        let i = if easy && id == DELETE { 1 } else { i as i32 };
+        b.button(id, list_end + i * (BUTTON.0 + 5), y, BUTTON, t(text));
     }
-    b.image(AUTOMATION, list_end, y + BUTTON.1 + 5, (24, 63), true, "");
+    b.image(AUTOMATION, list_end, y + BUTTON.1 + 5, (24, 63), true, if p.spoken { t(350) } else { "" });
     b.image(MIDI, list_end, y + BUTTON.1 + 74, (30, 17), true, t(7953));
-    for (i, (id, text)) in [(SETTINGS, 800), (HELP, 750), (TRAY, 900), (DONE, 1000)].into_iter().enumerate() {
+    for (i, (id, text)) in [if easy { (EXPERT, 770) } else { (SETTINGS, 800) }, (HELP, 750), (TRAY, 900), (DONE, 1000)].into_iter().enumerate() {
         b.button(id, width - BUTTON.0 - 10, height - (4 - i as i32) * (BUTTON.1 + margin), BUTTON, t(text));
     }
-    b.image(WIDE_LIST, list_end, y + s.list_h - 40, (17, 40), true, t(if p.wide_list { 612 } else { 611 }));
+    b.image(WIDE_LIST, list_end, y + s.list_h - 40, (17, 40), true, t(if wide_list { 612 } else { 611 }));
     b.image(SMALL_VIEW, list_end + 22, y + s.list_h - MINI.1, MINI, true, t(601));
+    if easy {
+        b.items.retain(|i| matches!(i.id, ERROR | EXPLANATION | SWITCH_ON | SWITCH_OFF | PREAMP..=SPEAKER_OFF | PREDEFINED..=DELETE | BALANCE..=EXPERT | LABEL | METER_LABEL | HELP | DONE | DEVICES | CONFIGURATOR)
+            && !matches!(i.id, HOTKEY | RENAME) || band_of(i.id).is_some_and(|b| b.1 < Q));
+        // The frequencies cannot be changed here.
+        for i in b.items.iter_mut().filter(|i| band_of(i.id).is_some_and(|b| b.1 == FREQ)) { i.style |= 0x0800_0000; }
+    }
     Layout { items: b.items, width, height, thumb }
 }
 
@@ -365,10 +394,12 @@ fn small(p: &Params, mut b: Builder) -> Layout {
 mod tests {
     use super::*;
 
-    fn layout(bands: usize, screen: (i32, i32), wide_list: bool, small: bool) -> Layout {
+    fn layout(bands: usize, screen: (i32, i32), wide_list: bool, small: bool) -> Layout { layout_of(bands, screen, wide_list, small, false, false) }
+
+    fn layout_of(bands: usize, screen: (i32, i32), wide_list: bool, small: bool, easy: bool, spoken: bool) -> Layout {
         let texts = Texts::new("English");
         build(&Params {
-            bands, wide_list, level: true, small, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
+            bands, wide_list, level: true, small, easy, spoken, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
             texts: &texts, width_of: &|s, _| s.chars().count() as i32 * 6 + 5,
         })
     }
@@ -394,8 +425,39 @@ mod tests {
     }
 
     #[test]
+    fn the_simple_interface() {
+        use super::id::*;
+        for bands in 7..=31 {
+            let l = layout_of(bands, (2560, 1400), false, false, true, false);
+            for i in &l.items {
+                assert!(i.w > 0 && i.h > 0 && i.x >= 0 && i.y >= 0 && i.x + i.w <= l.width && i.y + if i.class == Class::Combo { 21 } else { i.h } <= l.height, "{bands}, {} x {}: {i:?}", l.width, l.height);
+            }
+            let has = |id: u16| l.items.iter().any(|i| i.id == id);
+            assert!([SWITCH_ON, PREAMP_SLIDER, SPEAKER_ON, PRESETS, PREDEFINED, SAVE, DELETE, EXPERT, HELP, DONE, METER, VOLUME, TASKBAR, DEVICES, CONFIGURATOR].iter().all(|i| has(*i)));
+            assert!(![ICON, DETACH, ALL_GAIN, ALL_Q, DELAY, GEQ_ON, IMPORT, AUTOEQ, SET1, FLATTEN, SPEAKERS, EFFECTS, COMMANDS, GRAPH, TEST, MORE, LESS, HOTKEY, RENAME, SHORTCUT, EXPORT, AUTOMATION, MIDI, SETTINGS, TRAY, WIDE_LIST, SMALL].iter().any(|i| has(*i)));
+            for n in 0..bands { assert!(has(band(n, FREQ)) && has(band(n, SLIDER)) && has(band(n, GAIN)) && !has(band(n, Q)) && !has(band(n, FILTER))); }
+        }
+        // It is smaller than the full one.
+        let (easy, full) = (layout_of(10, (2560, 1400), false, false, true, false), layout(10, (2560, 1400), false, false));
+        assert!(easy.width < full.width && easy.height < full.height);
+    }
+
+    #[test]
+    fn every_button_has_a_text_for_screen_readers() {
+        for easy in [false, true] {
+            let l = layout_of(10, (2560, 1400), false, false, easy, true);
+            // The kinds of filters are filled in with their values.
+            for i in l.items.iter().filter(|i| i.class == Class::Button && id::band_of(i.id).is_none()) { assert!(!i.text.is_empty(), "{i:?}"); }
+            for i in [id::SWITCH_ON, id::SPEAKER_OFF, id::MAIN_SPEAKER] { assert!(l.items.iter().any(|o| o.id == i && o.class == Class::Button)); }
+        }
+    }
+
+    #[test]
     fn buttons_do_not_overlap() {
-        let l = layout(13, (2560, 1400), false, false);
+        for (easy, spoken) in [(false, false), (true, false), (false, true)] { apart(layout_of(13, (2560, 1400), false, false, easy, spoken)); }
+    }
+
+    fn apart(l: Layout) {
         let buttons: Vec<_> = l.items.iter().filter(|i| matches!(i.class, Class::Button | Class::Edit | Class::List) && i.style & 0x1000_0000 != 0).collect();
         for (n, a) in buttons.iter().enumerate() {
             for b in &buttons[n + 1..] {
@@ -412,9 +474,9 @@ mod tests {
         for (language, _) in crate::lang::LANGUAGES {
             let texts = Texts::new(language);
             for bands in 7..=31 {
-                for (wide_list, screen) in [(false, (2560, 1400)), (true, (2560, 1400)), (false, (1366, 700)), (false, (1366, 560))] {
+                for (wide_list, screen, easy) in [(false, (2560, 1400), false), (true, (2560, 1400), false), (false, (1366, 700), false), (false, (1366, 560), false), (false, (2560, 1400), true)] {
                     let l = build(&Params {
-                        bands, wide_list, level: true, small: false, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
+                        bands, wide_list, level: true, small: false, easy, spoken: false, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
                         texts: &texts, width_of: &|s, f| fonts.width(s, f) + if f == Font::Link { 12 } else { 8 },
                     });
                     let labels: Vec<_> = l.items.iter().filter(|i| i.class == Class::Static && !i.text.is_empty() && i.style & 0x1000_0000 != 0 && !i.text.contains('\n')).collect();

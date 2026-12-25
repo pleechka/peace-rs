@@ -12,7 +12,7 @@ static IMAGES: &[(&str, &[u8])] = images![
     "minimize" "maximize" "totray" "exit" "speakertoggle" "speakerchange" "speakeradd" "speakerremove" "speakercopy" "speakerpaste"
     "GraphicEQon" "GraphicEQoff" "importfile" "AutoEQ" "graphshow" "nopeak" "peak" "mainspeaker" "mainspeakermuted" "robotoff" "midioff" "headphones" "changed"
     "PK" "LPQ" "HPQ" "BP" "LS" "HS" "NO" "AP" "LSC" "HSC" "BWLP" "BWHP" "LRLP" "LRHP" "LSCQ" "HSCQ" "LSQ" "HSQ" "filteroff"
-    "balance" "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
+    "search" "searchup" "searchdown" "balance" "on1" "on2" "on3" "on4" "on5" "on6" "off1" "off2" "off3" "off4" "off5" "off6"
 ];
 
 macro_rules! icons { ($($name:literal)*) => { &[$(($name, include_bytes!(concat!("../assets/icons/icon", $name, ".ico")) as &[u8])),*] }; }
@@ -55,7 +55,7 @@ impl Drop for GdiPlus {
 pub struct Pictures(RefCell<HashMap<&'static str, HBITMAP>>);
 
 /// Pictures on buttons with a face; the others lie on the window itself.
-const ON_BUTTONS: [&str; 9] = ["plus", "minus", "GraphicEQon", "GraphicEQoff", "importfile", "AutoEQ", "graphshow", "headphones", "changed"];
+const ON_BUTTONS: [&str; 12] = ["search", "searchup", "searchdown", "plus", "minus", "GraphicEQon", "GraphicEQoff", "importfile", "AutoEQ", "graphshow", "headphones", "changed"];
 
 impl Pictures {
     /// A theme can replace each picture. Black ones of our own get the colour of texts.
@@ -132,6 +132,7 @@ fn ink(bitmap: HBITMAP, c: u32) {
 pub struct Picture { bitmap: HBITMAP, pub w: i32, pub h: i32 }
 
 impl Picture {
+    pub fn handle(&self) -> isize { self.bitmap.0 as isize }
     pub fn draw(&self, dc: HDC, x: i32, y: i32, alpha: u8) { paint(dc, self.bitmap, (x, y, self.w, self.h), alpha); }
 }
 

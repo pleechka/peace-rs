@@ -234,7 +234,7 @@ impl App {
     }
 
     /// Peace's window for choosing a colour.
-    fn choose_color(&mut self, now: u32) -> Option<u32> {
+    pub(super) fn choose_color(&mut self, now: u32) -> Option<u32> {
         thread_local! { static OWN: RefCell<[COLORREF; 16]> = const { RefCell::new([COLORREF(0x00FF_FFFF); 16]) }; }
         if let Some(a) = &mut self.answers { return if a.is_empty() { None } else { skin::color(&a.remove(0)) }; }
         let owner = self.dialog_start();

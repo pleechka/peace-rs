@@ -94,6 +94,7 @@ fn work(dir: &Path, queue: &(Mutex<Queue>, Condvar), status: &Mutex<Status>, don
         let mut s = status.lock().unwrap();
         // The window only needs to hear about a change of the message.
         let news = s.error != error;
+        if let Some(e) = error.as_ref().filter(|_| news) { crate::log::write(e); }
         s.error = error;
         s.delay = delay.or(s.delay);
         drop(s);

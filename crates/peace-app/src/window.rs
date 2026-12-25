@@ -37,7 +37,9 @@ pub mod effects;
 pub mod extras;
 pub mod keys;
 pub mod look;
+pub mod notes;
 pub mod settings;
+pub mod translate;
 pub mod tray;
 pub mod volume;
 use tray::Tray;
@@ -54,6 +56,8 @@ const TRAY: u32 = WM_APP + 6;
 const RIGHT_CLICK: u32 = WM_APP + 10;
 const WHEEL: u32 = WM_APP + 11;
 const WRITTEN: u32 = WM_APP + 12;
+/// The download thread has news.
+const NEWS: u32 = WM_APP + 13;
 
 /// Missing in the windows crate.
 pub const TBM_GETPOS: u32 = WM_USER;
@@ -66,6 +70,7 @@ const NOTICE_TIMER: usize = 4;
 const VOLUME_TIMER: usize = 5;
 const BALANCE_TIMER: usize = 6;
 const OSD_TIMER: usize = 7;
+const DAY_TIMER: usize = 8;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -109,6 +114,13 @@ pub struct App {
     sizes: Sizes,
     wide_list: bool,
     pub small: bool,
+    /// The simple interface.
+    pub easy: bool,
+    /// Texts instead of pictures, for screen readers.
+    spoken: bool,
+    trace: bool,
+    pub updates: notes::Updates,
+    pub translation: translate::Translation,
     tips: HWND,
     tip: Vec<u16>,
     /// The edit field with the cursor and its text before typing.
@@ -175,6 +187,7 @@ pub fn create(options: Options) -> HWND {
 /// Shows the window until it is closed. True when the program shall start again.
 pub fn run(mut options: Options) -> bool {
     let measured = options.measure.as_ref().map(|m| m.0);
+    let quiet = measured.is_some() || options.demo;
     let (preset, mut hidden) = (options.preset.take(), options.hidden);
     let hwnd = create(options);
     if with(hwnd, |a| a.password_known()) != Some(true) {
@@ -182,17 +195,20 @@ pub fn run(mut options: Options) -> bool {
         unsafe { let _ = DestroyWindow(hwnd); }
         return false;
     }
-    with(hwnd, |a| {
+    let asks = with(hwnd, |a| {
         a.go_live();
         hidden |= a.tray_active() && a.state.settings.number("General", "Show Main GUI", 1.0) == 0.0;
         if let Some(name) = preset { a.activate(&name); }
+        if hidden { a.hide(); }
+        !quiet && !hidden && a.choose_mode()
     });
     // SAFETY: plain window calls and the usual message loop.
     unsafe {
-        if hidden { with(hwnd, |a| a.hide()); } else {
+        if !hidden && asks != Some(true) {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
         }
+        if !quiet && asks != Some(true) { with(hwnd, |a| a.start_checks()); }
         if let Some(length) = measured {
             measure::start();
             SetTimer(Some(hwnd), MEASURE_TIMER, 500, None);
@@ -204,6 +220,7 @@ pub fn run(mut options: Options) -> bool {
                 after(hwnd);
                 continue;
             }
+            if msg.message == WM_KEYDOWN && with(hwnd, |a| a.panel_key(GetAncestor(msg.hwnd, GA_ROOT), VIRTUAL_KEY(msg.wParam.0 as u16))) == Some(true) { continue; }
             // Tab, Enter and Esc work in every window.
             if IsDialogMessageW(GetAncestor(msg.hwnd, GA_ROOT), &msg).as_bool() { continue; }
             let _ = TranslateMessage(&msg);
@@ -266,8 +283,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 /// Sliders and filter buttons pass right clicks and the mouse wheel on.
 unsafe extern "system" fn child(h: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usize, _: usize) -> LRESULT {
     let parent = GetParent(h).unwrap_or_default();
+    /// Ctrl is held; missing in the windows crate.
+    const MK_CONTROL: usize = 8;
+    let own = w.0 & MK_CONTROL != 0 && band_of(id as u16).is_some_and(|b| b.1 == id::SLIDER);
     match msg {
-        WM_RBUTTONDOWN => win::post(parent, RIGHT_CLICK, id, 0),
+        WM_LBUTTONDOWN if own => win::post(parent, RIGHT_CLICK, id, 1),
+        WM_RBUTTONDOWN => win::post(parent, RIGHT_CLICK, id, own as isize),
         WM_RBUTTONUP | WM_CONTEXTMENU => {}
         WM_MOUSEWHEEL => win::post(parent, WHEEL, id, ((w.0 >> 16) as i16) as isize),
         WM_NCDESTROY => {
@@ -291,12 +312,12 @@ impl App {
         let ini = &state.settings;
         skin::choose(Look::new(ini, &state.store.dir));
         skin::dress_new_window(hwnd);
-        let texts = Texts::new(options.language.as_deref().or(ini.get("General", "Language")).unwrap_or("English"));
+        let texts = Texts::open(options.language.as_deref().or(ini.get("General", "Language")).unwrap_or("English"), &state.store.dir);
         let number = |section, key, default| ini.number(section, key, default);
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(),
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: HWND::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -320,7 +341,7 @@ impl App {
         let l = {
             let fonts = &self.fonts;
             layout::build(&Params {
-                bands: self.state.shown, wide_list: self.wide_list, level: self.state.settings.number("General", "Show Peak Meter", 1.0) == 1.0, small: self.small, rows: self.rows, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
+                bands: self.state.shown, wide_list: self.wide_list, level: self.state.settings.number("General", "Show Peak Meter", 1.0) == 1.0, small: self.small, easy: self.easy, spoken: self.spoken, rows: self.rows, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
                 gain: self.state.limits.gain, preamp: self.state.limits.preamp, texts: &self.texts, width_of: &|text, font| fonts.width(text, font) + if font == Font::Link { 12 } else { 8 },
             })
         };
@@ -418,6 +439,7 @@ impl App {
 
     fn set_picture(&self, i: &Item, h: HWND) {
         let set = match i.class { Class::Button => BM_SETIMAGE, Class::Static => STM_SETIMAGE, _ => return };
+        if self.spoken && i.class == Class::Button { return; }
         let picture = if i.id == id::ICON { Self::big_icon(self.color_shown).0 as isize } else { self.picture_of(i.id).map_or(0, |n| self.pictures.get(&n)) };
         if picture != 0 { win::send(h, set, IMAGE_BITMAP.0 as usize, picture); }
     }
@@ -446,6 +468,7 @@ impl App {
                 if shown != 0 && !old.owns(shown) { unsafe { let _ = DeleteObject(HGDIOBJ(shown as _)); } }
             } else if i.class == Class::Button { self.set_picture(i, *h); }
         }
+        self.search_look();
         self.tray_look();
         self.rebuild();
         for h in std::iter::once(self.hwnd).chain(self.panels.iter().map(|p| p.hwnd)) {
@@ -627,11 +650,12 @@ impl App {
         self.set(band(i, id::Q), &num::text(b.q));
         self.slide(band(i, id::SLIDER), -(b.gain * PER_DB).round() as i32);
         if let Some(h) = self.item(band(i, id::FILTER)) {
-            let new = self.pictures.get(if b.disabled { "filteroff" } else { FILTERS[b.filter as usize] });
+            if self.spoken { win::set_text(h, self.texts.get(if b.disabled { 3198 } else { 3200 + b.filter as u16 })); }
+            let new = if self.spoken { 0 } else { self.pictures.get(if b.disabled { "filteroff" } else { FILTERS[b.filter as usize] }) };
             if win::send(h, BM_GETIMAGE, 0, 0) != new { win::send(h, BM_SETIMAGE, 0, new); }
         }
         let gain = self.state.has_gain(i);
-        self.enable(band(i, id::FREQ), !b.disabled);
+        self.enable(band(i, id::FREQ), !b.disabled && !self.easy);
         self.enable(band(i, id::GAIN), gain);
         self.enable(band(i, id::SLIDER), gain);
         self.enable(band(i, id::Q), !b.disabled && !s.graphic_eq && b.filter.spec().2);
@@ -676,8 +700,9 @@ impl App {
 
     fn fill_title(&self) {
         let title = match self.state.title() {
-            _ if self.small => SHORT.to_string(),
+            _ if self.small || self.spoken => SHORT.to_string(),
             t if t.is_empty() => TITLE.to_string(),
+            t if self.easy => format!("{TITLE} - {t}"),
             t => format!("{TITLE} - {t} - {} {}", self.texts.get(3402), self.state.speaker().name),
         };
         win::set_text(self.hwnd, &title);
@@ -821,7 +846,9 @@ impl App {
                 self.scrolled(id, w as u16 as u32);
             }
             WM_NOTIFY => return self.notify(l),
+            RIGHT_CLICK if l != 0 => if let Some((i, _)) = band_of(w as u16) { self.open_slider(i) },
             RIGHT_CLICK => self.right_click(w as u16),
+            NEWS => self.read_news(),
             WHEEL => self.wheel(w as u16, l),
             WM_TIMER if w == SAVE_TIMER => {
                 // SAFETY: a timer of this window.
@@ -850,12 +877,17 @@ impl App {
             panel::CLOSED => match panel::Kind::from(w) {
                 Some(panel::Kind::Settings) => if self.settings_may_close() { self.close_panel(panel::Kind::Settings) },
                 Some(panel::Kind::SliderKeys) => self.take_slider_keys(),
+                Some(panel::Kind::Mode) => {
+                    self.close_panel(panel::Kind::Mode);
+                    self.quit = true;
+                }
                 Some(kind) => self.close_panel(kind),
                 None => {}
             },
             graph::CLOSED => self.graph = HWND::default(),
             TRAY => self.tray_message(l as u32),
             WM_COPYDATA => return Some(self.request(l) as isize),
+            WM_TIMER if w == DAY_TIMER => self.day_passes(),
             WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
             WM_TIMER if matches!(w, VOLUME_TIMER | BALANCE_TIMER | OSD_TIMER) => self.small_window_ends(w),
             WM_HOTKEY => self.hotkey(w),
@@ -896,6 +928,15 @@ impl App {
             VK_T if control => self.click(id::SPEAKER_TOGGLE),
             VK_OEM_PLUS | VK_ADD if control => self.click(id::MORE),
             VK_OEM_MINUS | VK_SUBTRACT if control => self.click(id::LESS),
+            VK_P if control && self.spoken => self.focus(id::PREAMP),
+            VK_F if control && self.spoken => self.focus(band(0, id::FREQ)),
+            VK_0 if control && self.spoken => self.focus(band(9, id::FREQ)),
+            VK_K if control && self.spoken => self.focus(id::SPEAKERS),
+            VK_E if control && self.spoken => self.click(id::EFFECTS),
+            VK_G if control && self.spoken => self.click(id::GRAPH),
+            VK_C if control && self.spoken => self.click(id::COMMANDS),
+            VK_A if control && self.spoken => self.focus(id::SAVE),
+            VK_I if control && self.spoken => self.focus(id::SETTINGS),
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !self.small && self.arrows_free() => self.arrow(key),
             VK_ESCAPE if self.esc_to_tray => self.hide(),
             VK_ESCAPE => {
@@ -909,6 +950,18 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    fn focus(&self, control: u16) {
+        // SAFETY: a control of this window.
+        if let Some(h) = self.item(control) { unsafe { let _ = SetFocus(Some(h)); } }
+    }
+
+    /// Keys in the other windows.
+    fn panel_key(&mut self, window: HWND, key: VIRTUAL_KEY) -> bool {
+        let used = key == VK_DELETE && win::pressed(VK_CONTROL) && self.panels.iter().any(|p| p.hwnd == window && p.kind == panel::Kind::Translate);
+        if used { self.delete_line(); }
+        used
     }
 
     /// Fields, lists and the other sliders need the arrow keys for themselves.
@@ -1096,11 +1149,13 @@ impl App {
         match control {
             id::SWITCH_ON | id::SWITCH_OFF => {
                 self.state.set_on(control == id::SWITCH_OFF);
+                crate::log::write(if self.state.on { "Equalizer on" } else { "Equalizer off" });
                 self.fill_switches();
                 self.update_graph();
             }
             id::SPEAKER_ON | id::SPEAKER_OFF => {
                 self.state.set_muted(control == id::SPEAKER_ON);
+                crate::log::write(if self.state.muted { "Sound muted" } else { "Sound not muted" });
                 self.fill_switches();
             }
             id::MAIN_SPEAKER | id::MAIN_MUTED => self.audio.tell(Command::Mute(control == id::MAIN_SPEAKER)),
@@ -1121,6 +1176,7 @@ impl App {
                 let new = if control == id::MORE { self.state.config.add_band(shown) } else { self.state.config.remove_band(shown, self.state.limits.default_q) };
                 if new == shown { return; }
                 self.state.shown = new;
+                crate::log::write(format_args!("{new} sliders"));
                 self.state.edited();
                 self.rebuild_and_graph();
                 self.save_later();
@@ -1179,6 +1235,7 @@ impl App {
             id::SMALL => { self.small = !self.small; self.rebuild() }
             id::TRAY => self.hide(),
             id::DONE => self.close(),
+            id::EXPERT => self.set_easy(false),
             id::HELP => self.open(HOME),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
@@ -1230,6 +1287,7 @@ impl App {
             Ok(()) => {
                 // SAFETY: a timer of this window; the file was just written.
                 unsafe { let _ = KillTimer(Some(self.hwnd), SAVE_TIMER); }
+                crate::log::write(format_args!("Selected configuration {name}"));
                 self.problem = None;
                 self.selected_band = None;
                 if self.state.shown != bands { self.rebuild_and_graph(); } else { self.reload(); }
@@ -1237,6 +1295,7 @@ impl App {
             }
             Err(e) => {
                 self.problem = Some(format!("{name}: {e}"));
+                crate::log::write(format_args!("{name}: {e}"));
                 self.fill_message();
                 self.select_preset();
             }
@@ -1253,8 +1312,10 @@ impl App {
             Some(Some(d)) => (c.device, c.device_guid) = (d.name.clone(), d.guid.clone()),
             Some(None) => return,
         }
+        crate::log::write(format_args!("Selected device {} {}", c.device, c.device_guid));
         self.state.edited();
         self.changed();
+        self.check_device();
     }
 
     fn filter_popup(&mut self, i: usize) {
@@ -1618,6 +1679,7 @@ impl App {
     // ------------------------------------------------------------ tray and closing
 
     pub fn close(&mut self) {
+        crate::log::write("Program closed");
         self.finish_edit();
         self.stop_editor();
         while let Some(kind) = self.panels.last().map(|p| p.kind) { self.close_panel(kind); }
@@ -1707,10 +1769,11 @@ impl App {
         let s = self.state.speaker();
         if let Some((i, part)) = band_of(control) {
             let (b, n) = (&s.bands[i], i + 1);
+            let own = self.own_tip(i, match part { id::FREQ => 0, id::Q => 2, _ => 1 });
             return match part {
-                id::FREQ => format!("{} {} Hz {} {n}", t(34), num::text(b.freq), t(35)),
-                id::GAIN | id::SLIDER => format!("{} {} dB {} {n}", t(36), num::text(b.gain), t(35)),
-                id::Q => format!("{} {} {} {n}", if b.filter.is_cascade() { t(47) } else { t(38) }, num::text(b.q), t(35)),
+                id::FREQ => format!("{} {} Hz {} {n}{own}", t(34), num::text(b.freq), t(35)),
+                id::GAIN | id::SLIDER => format!("{} {} dB {} {n}{own}", t(36), num::text(b.gain), t(35)),
+                id::Q => format!("{} {} {} {n}{own}", if b.filter.is_cascade() { t(47) } else { t(38) }, num::text(b.q), t(35)),
                 _ if b.disabled => t(43).into(),
                 _ => format!("{} {} {n}, {}\r\n{}", t(3200 + b.filter as u16), t(35), t(41), t(42)),
             };
@@ -1718,6 +1781,7 @@ impl App {
         let volume = || format!("{} {}%", t(573), self.volume.map_or(0, |v| v.0));
         match control {
             id::ICON => TITLE.into(),
+            id::EXPERT => self.texts.with(771, SHORT),
             id::SWITCH_ON => self.texts.with(27, "Peace"),
             id::SWITCH_OFF => self.texts.with(28, "Peace"),
             id::PREAMP | id::PREAMP_SLIDER => format!("{} {} dB {}{}", t(32), num::text(s.preamp), s.name, if self.anticlip { format!("\r\n{}", t(562)) } else { String::new() }),

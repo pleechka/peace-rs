@@ -37,10 +37,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate }
 
 impl Kind {
-    const ALL: [Kind; 18] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes];
+    const ALL: [Kind; 24] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -49,13 +49,16 @@ impl Kind {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
             Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance => "",
+            Kind::Translate => "Translation",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider => "",
         }
     }
     /// All windows whose place is remembered.
     pub fn names() -> impl Iterator<Item = &'static str> { Self::ALL.into_iter().map(Kind::name).filter(|n| !n.is_empty()) }
     /// Disappears when something else is clicked.
-    fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume) }
+    fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider) }
+    /// Appears beside the mouse instead of in the middle.
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
@@ -102,12 +105,12 @@ impl Panel {
     pub fn new(owner: HWND, fonts: Rc<Fonts>, s: Setup) -> Panel {
         win::register(CLASS, Some(procedure), s.icon);
         let style = match s.kind {
-            Kind::Predefined | Kind::Balance => WS_POPUP | WS_DLGFRAME,
+            Kind::Predefined | Kind::Balance | Kind::Slider => WS_POPUP | WS_DLGFRAME,
             Kind::TrayVolume => WS_POPUP | WS_BORDER,
             Kind::Volume => WS_POPUP | WS_THICKFRAME,
             k => WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if k.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) },
         };
-        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
+        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if s.kind == Kind::Mode { (WS_EX_APPWINDOW, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
         let (_, _, fw, fh) = win::frame(style, ex);
         let (w, h) = (s.size.0 + fw, s.size.1 + fh);
         let around = win::window_rect(owner);
@@ -155,6 +158,20 @@ impl Panel {
     /// A width of 0 fits the text.
     pub fn label(&self, id: u16, x: i32, y: i32, w: i32, text: &str) -> HWND {
         self.add(id, win::STATIC, (x, y, if w == 0 { self.width(text) } else { w }, 20), 0x100, 0, Font::Normal, text, "")
+    }
+    /// A label with several lines.
+    pub fn wrapped(&self, id: u16, area: Area, text: &str) {
+        self.add(id, win::STATIC, area, 0x80, 0, Font::Normal, text, "");
+    }
+    /// A button that shows a picture; screen readers read its text. The picture has to live as long as the button.
+    pub fn picture_button(&self, id: u16, area: Area, text: &str, picture: isize, tip: &str) {
+        let h = self.add(id, win::BUTTON, area, 0x0001_0080, 0, Font::Normal, text, tip);
+        win::send(h, BM_SETIMAGE, IMAGE_BITMAP.0 as usize, picture);
+    }
+    /// The same with a picture only this button shows.
+    pub fn photo_button(&self, id: u16, area: Area, text: &str, picture: Picture, tip: &str) {
+        self.picture_button(id, area, text, picture.handle(), tip);
+        self.shown.borrow_mut().insert(id, Box::new(Shown::Picture(Rc::new(picture))));
     }
     pub fn link(&self, id: u16, x: i32, y: i32, text: &str, tip: &str) {
         self.add(id, win::STATIC, (x, y, self.fonts.width(text, Font::Link) + 12, 16), 0x100, 0, Font::Link, text, tip);
