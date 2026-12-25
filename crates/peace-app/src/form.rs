@@ -41,6 +41,9 @@ impl<'a> Form<'a> {
     pub fn edit(&mut self, id: u16, x: i32, y: i32, w: i32, text: &str) {
         self.items.push((id, win::EDIT, EDIT, text.into(), (x, y, w, 20)));
     }
+    pub fn secret(&mut self, id: u16, x: i32, y: i32, w: i32) {
+        self.items.push((id, win::EDIT, EDIT | ES_PASSWORD as u32, String::new(), (x, y, w, 20)));
+    }
     pub fn lines(&mut self, id: u16, area: Area, text: &str) {
         self.items.push((id, win::EDIT, LINES, text.into(), area));
     }

@@ -105,7 +105,7 @@ impl App {
         if startup && p.checked(NO_START) { check(&[START, START_SHOW, START_HIDE, NO_START], START_HIDE); }
     }
 
-    fn shortcut_folder(&self, startup: bool) -> Option<PathBuf> {
+    pub(super) fn shortcut_folder(&self, startup: bool) -> Option<PathBuf> {
         // Tests must not fill the desktop.
         if self.answers.is_some() { return Some(self.state.store.dir.clone()); }
         shortcut::folder(startup)
@@ -132,6 +132,24 @@ impl App {
             }
             Err(e) => self.tell(&e.message()),
         }
+    }
+
+    /// The configurations Peace brings along at its first start, or when the setting asks for them.
+    pub fn install_configurations(&mut self) {
+        const FIRST: [&str; 23] = [
+            "Bluetooth Headset 1", "Bluetooth Headset 2", "Bass and High Boost", "Bass and High Boost 2", "Bass Boost", "Bass Boost 2", "Classic", "Dance", "Equalizer 5 Band", "Equalizer Octave 1",
+            "Equalizer Octave 2", "Equalizer One Third Octave", "Graphic EQ", "Headphones and Hearing Test", "High Boost", "High Boost 2", "Left on Right channel", "Microphone mono", "Microphone stereo",
+            "Rock", "Surround Effect Default", "Vocal", "Voice",
+        ];
+        let wanted = self.state.settings.number("General", "Install Configurations", -1.0);
+        if wanted == 0.0 || !self.state.allowed() { return; }
+        if wanted < 0.0 { self.state.remember("General", "Install Configurations", "0"); }
+        for (name, data) in PREDEFINED.iter().filter(|p| FIRST.contains(&p.0)) {
+            let file = self.state.store.path(name);
+            if !file.exists() { let _ = std::fs::write(file, data); }
+        }
+        self.state.list_presets();
+        self.fill_presets();
     }
 
     pub(super) fn startup_file(&self) -> Option<PathBuf> {

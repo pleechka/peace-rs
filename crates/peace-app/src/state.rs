@@ -28,8 +28,8 @@ pub struct State {
     /// Files with the commands while the Configuration Editor has them.
     pub includes: Option<[&'static str; 2]>,
     writer: Writer,
-    write_all: bool,
-    snap: f64,
+    pub write_all: bool,
+    pub snap: f64,
 }
 
 impl State {
@@ -46,12 +46,10 @@ impl State {
     /// Reads everything again, after Peace was used in between.
     pub fn reload(&mut self) {
         self.settings = self.store.settings();
+        self.read_settings();
         let ini = &self.settings;
         self.on = ini.number("General", "OnOff", 1.0) != 0.0;
         self.muted = ini.number("General", "Muted", 0.0) != 0.0;
-        self.write_all = ini.number("General", "Write All", 0.0) == 1.0;
-        self.snap = ini.number("Changing Sliders", "dB Snap Value", 0.1).clamp(0.01, 10.0);
-        self.limits = Limits::from_settings(ini);
         let selected = ini.string("General", "Selected Configuration");
         self.changed = selected.ends_with('*');
         self.selected = selected.trim_end_matches('*').into();
@@ -62,9 +60,19 @@ impl State {
         self.unsaved = false;
     }
 
+    /// Everything that is kept from the settings.
+    pub fn read_settings(&mut self) {
+        let ini = &self.settings;
+        self.write_all = ini.number("General", "Write All", 0.0) == 1.0;
+        self.snap = ini.number("Changing Sliders", "dB Snap Value", 0.1).clamp(0.01, 10.0);
+        self.limits = Limits::from_settings(ini);
+        self.store.find_folder(ini);
+    }
+
     /// Reads the list of configurations again.
     pub fn list_presets(&mut self) {
         self.presets = self.store.presets();
+        if self.settings.number("General", "Hide Non-deletables", 0.0) == 1.0 { self.presets.retain(|p| p != "Equalizer Default"); }
         self.keys = self.presets.iter().filter_map(|p| Some((p.clone(), self.store.key(p)?))).collect();
     }
 
@@ -103,11 +111,17 @@ impl State {
             else { apo::build(&self.output(), &device, self.write_all) });
     }
 
+    /// Equalizer APO does nothing with an empty file.
+    pub fn leave_empty(&mut self) {
+        if self.allowed() { self.writer.output(String::new()); }
+    }
+
     /// Equalizer APO looks for each word in the device's names and its GUID.
     fn device(&self) -> String {
         let c = &self.config;
         if c.device.trim().is_empty() { return String::new(); }
-        [c.device.replace(',', ""), c.device_guid.clone()].join(" ").trim().to_string()
+        let number = if self.settings.number("General", "Write Device GUID", 1.0) == 1.0 { c.device_guid.as_str() } else { "" };
+        [&c.device.replace(',', ""), number].join(" ").trim().to_string()
     }
 
     /// The configuration with the commands that count at the moment.

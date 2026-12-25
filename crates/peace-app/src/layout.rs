@@ -7,7 +7,7 @@ use peace_core::ini::Ini;
 pub enum Class { Static, Edit, Button, Slider, List, Combo, UpDown, Level }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Font { Normal, Small, Link, Tiny }
+pub enum Font { Normal, Small, Link, Tiny, List = 5 }
 
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -85,6 +85,8 @@ pub struct Params<'a> {
     pub bands: usize,
     /// The list of configurations takes the full height.
     pub wide_list: bool,
+    /// The level bars and the volume of Windows are shown.
+    pub level: bool,
     /// Only the list and three buttons.
     pub small: bool,
     /// Balance, bass and treble below the pre amplifying.
@@ -294,35 +296,37 @@ pub fn build(p: &Params) -> Layout {
     }
     y += line;
     let list = if p.wide_list { (10, 25, s.list_w, height - 25) } else { (10, y, s.list_w, s.list_h) };
-    b.add(PRESETS, Class::List, list, true, 0x0031_0001, 0x200, Font::Normal, "");
+    b.add(PRESETS, Class::List, list, true, 0x0031_0001, 0x200, Font::List, "");
 
     // Level bars and Windows volume.
     let list_end = 10 + s.list_w + 5;
-    let mx = list_end + 40;
-    let my = y + if squeezed { 1 } else { 2 } * BUTTON.1 + 17;
-    let mw = (width - 10 - BUTTON.0 - 10 - mx - 150).min(800);
-    let half = (mx as f64 + mw as f64 / 2.0 - 8.5) as i32;
-    // A long caption in a narrow window would run into the "50%". It moves a little to the left,
-    // or gets a line of its own above; where there is no space for that, the "50%" is left out.
-    let room = (half - 6 - (p.width_of)(t(550), Font::Normal) + 8).min(mx);
-    let fits = room >= list_end + 28;
-    b.label(METER_LABEL, if fits { room } else { mx }, if fits || squeezed { my - 17 } else { my - 30 }, 0, t(550));
-    if fits || !squeezed { b.label(LABEL, half, my - 17, 0, "50%"); }
-    b.label(LABEL, (mx as f64 + mw as f64 - 25.5) as i32, my - 17, 0, "100%");
-    b.add(METER, Class::Level, (mx, my, mw, 16), true, 0, 0, Font::Normal, "");
-    b.stretched(NO_PEAK, mx + mw + 2, my, (16, 16), true);
-    b.stretched(PEAK, mx + mw + 2, my, (16, 16), false);
-    b.add(ANTICLIP, Class::Button, (mx + mw + 18, my, 16, 16), true, 0x0001_0003, 0, Font::Normal, "");
-    b.label(ANTICLIP_LABEL, mx + mw + 35, my + 1, 0, t(560));
-    b.add(VOLUME_METER, Class::Level, (mx, my + 20, mw, 8), true, 0, 0, Font::Normal, "");
-    b.picture(MAIN_SPEAKER, mx + 4, my + 31, (19, 21), true);
-    b.picture(MAIN_MUTED, mx + 4, my + 31, (19, 21), false);
-    // Clipped, or it would cover the last line of the bar above.
-    b.add(VOLUME, Class::Slider, (mx + 24, my + 27, mw - 22, 28), true, 0x0400_0445, 0, Font::Normal, "");
-    b.label(VOLUME_LABEL, mx + mw + 1, my + 37, 100, "0%");
-    b.label(MUTED_LABEL, mx + mw + 30, my + 37, 120, "");
-    b.add(TASKBAR, Class::Button, (mx + mw + 18, my + 17, 16, 16), true, 0x0001_0003, 0, Font::Normal, "");
-    b.label(TASKBAR_LABEL, mx + mw + 35, my + 18, 0, t(565));
+    if p.level {
+        let mx = list_end + 40;
+        let my = y + if squeezed { 1 } else { 2 } * BUTTON.1 + 17;
+        let mw = (width - 10 - BUTTON.0 - 10 - mx - 150).min(800);
+        let half = (mx as f64 + mw as f64 / 2.0 - 8.5) as i32;
+        // A long caption in a narrow window would run into the "50%". It moves a little to the left,
+        // or gets a line of its own above; where there is no space for that, the "50%" is left out.
+        let room = (half - 6 - (p.width_of)(t(550), Font::Normal) + 8).min(mx);
+        let fits = room >= list_end + 28;
+        b.label(METER_LABEL, if fits { room } else { mx }, if fits || squeezed { my - 17 } else { my - 30 }, 0, t(550));
+        if fits || !squeezed { b.label(LABEL, half, my - 17, 0, "50%"); }
+        b.label(LABEL, (mx as f64 + mw as f64 - 25.5) as i32, my - 17, 0, "100%");
+        b.add(METER, Class::Level, (mx, my, mw, 16), true, 0, 0, Font::Normal, "");
+        b.stretched(NO_PEAK, mx + mw + 2, my, (16, 16), true);
+        b.stretched(PEAK, mx + mw + 2, my, (16, 16), false);
+        b.add(ANTICLIP, Class::Button, (mx + mw + 18, my, 16, 16), true, 0x0001_0003, 0, Font::Normal, "");
+        b.label(ANTICLIP_LABEL, mx + mw + 35, my + 1, 0, t(560));
+        b.add(VOLUME_METER, Class::Level, (mx, my + 20, mw, 8), true, 0, 0, Font::Normal, "");
+        b.picture(MAIN_SPEAKER, mx + 4, my + 31, (19, 21), true);
+        b.picture(MAIN_MUTED, mx + 4, my + 31, (19, 21), false);
+        // Clipped, or it would cover the last line of the bar above.
+        b.add(VOLUME, Class::Slider, (mx + 24, my + 27, mw - 22, 28), true, 0x0400_0445, 0, Font::Normal, "");
+        b.label(VOLUME_LABEL, mx + mw + 1, my + 37, 100, "0%");
+        b.label(MUTED_LABEL, mx + mw + 30, my + 37, 120, "");
+        b.add(TASKBAR, Class::Button, (mx + mw + 18, my + 17, 16, 16), true, 0x0001_0003, 0, Font::Normal, "");
+        b.label(TASKBAR_LABEL, mx + mw + 35, my + 18, 0, t(565));
+    }
 
     // Buttons right of the list.
     for (i, (id, text)) in [(SAVE, 220), (HOTKEY, 230), (RENAME, 240), (DELETE, 260), (SHORTCUT, 320), (EXPORT, 300)].into_iter().enumerate() {
@@ -344,7 +348,7 @@ const SMALL_VIEW: u16 = id::SMALL;
 fn small(p: &Params, mut b: Builder) -> Layout {
     let s = p.sizes;
     let h = s.list_h + if p.wide_list { 80 + s.slider } else { 0 };
-    b.add(id::PRESETS, Class::List, (0, 0, s.list_w, h), true, 0x0031_0001, 0x200, Font::Normal, "");
+    b.add(id::PRESETS, Class::List, (0, 0, s.list_w, h), true, 0x0031_0001, 0x200, Font::List, "");
     b.image(SMALL_VIEW, 5, h - 3, MINI, true, p.texts.get(602));
     b.image(id::TRAY, (s.list_w - MINI.0) / 2, h - 3, MINI, true, p.texts.get(900));
     b.image(id::DONE, s.list_w - MINI.0 - 5, h - 3, MINI, true, p.texts.get(1000));
@@ -358,7 +362,7 @@ mod tests {
     fn layout(bands: usize, screen: (i32, i32), wide_list: bool, small: bool) -> Layout {
         let texts = Texts::new("English");
         build(&Params {
-            bands, wide_list, small, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
+            bands, wide_list, level: true, small, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
             texts: &texts, width_of: &|s, _| s.chars().count() as i32 * 6 + 5,
         })
     }
@@ -397,14 +401,14 @@ mod tests {
     /// With the real fonts, in every language and with every number of sliders.
     #[test]
     fn texts_do_not_touch() {
-        let fonts = crate::win::Fonts::new();
+        let fonts = crate::win::Fonts::new(8.5, "");
         let mut found = std::collections::BTreeMap::new();
         for (language, _) in crate::lang::LANGUAGES {
             let texts = Texts::new(language);
             for bands in 7..=31 {
                 for (wide_list, screen) in [(false, (2560, 1400)), (true, (2560, 1400)), (false, (1366, 700)), (false, (1366, 560))] {
                     let l = build(&Params {
-                        bands, wide_list, small: false, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
+                        bands, wide_list, level: true, small: false, rows: [false; 3], sizes: Sizes::from_settings(&Ini::parse("")), screen, gain: 30.0, preamp: 30.0,
                         texts: &texts, width_of: &|s, f| fonts.width(s, f) + if f == Font::Link { 12 } else { 8 },
                     });
                     let labels: Vec<_> = l.items.iter().filter(|i| i.class == Class::Static && !i.text.is_empty() && i.style & 0x1000_0000 != 0 && !i.text.contains('\n')).collect();

@@ -12,10 +12,13 @@ pub struct Shortcut<'a> { pub arguments: &'a str, pub description: &'a str }
 
 /// The desktop, or the menu of programs that start with Windows.
 pub fn folder(startup: bool) -> Option<PathBuf> {
-    let id: GUID = if startup { FOLDERID_Startup } else { FOLDERID_Desktop };
+    known_folder(if startup { &FOLDERID_Startup } else { &FOLDERID_Desktop })
+}
+
+pub fn known_folder(id: &GUID) -> Option<PathBuf> {
     // SAFETY: the text is freed after it was copied.
     unsafe {
-        let path = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let copy = path.to_string().ok();
         CoTaskMemFree(Some(path.0 as _));
         copy.map(PathBuf::from)

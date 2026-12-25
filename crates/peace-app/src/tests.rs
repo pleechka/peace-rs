@@ -117,6 +117,10 @@ impl Window {
         self.pump();
     }
 
+    fn pick(&self, kind: Kind, id: u16, i: usize) {
+        self.app(|a| a.panels.iter().find(|p| p.kind == kind).unwrap().choose(id, i));
+    }
+
     /// Turns a knob by hand.
     fn turn(&self, kind: Kind, id: u16, up: i32) {
         let h = self.part(kind, id);
@@ -1053,4 +1057,211 @@ fn arrow_keys_move_the_sliders() {
     let gain = w.app(|a| a.state.speaker().bands[0].gain);
     key(VK_UP);
     assert_eq!(w.app(|a| (a.selected_band, a.state.speaker().bands[0].gain)), (Some(0), gain + 0.5));
+}
+
+/// Opens the settings window and one of its tabs.
+fn settings_tab(w: &Window, tab: u16) {
+    use crate::window::settings::settings_id::*;
+    w.click(id::SETTINGS);
+    if tab > 1 { w.press(Kind::Settings, TABS + tab); }
+}
+
+#[test]
+fn settings_are_stored_and_used() {
+    use crate::window::settings::settings_id::*;
+    let w = Window::open("settings");
+    let p = |id| w.part(Kind::Settings, id);
+    // Looking changes nothing, and closing asks nothing then.
+    let before = w.read("peace.ini");
+    settings_tab(&w, 4);
+    w.press(Kind::Settings, SAVE);
+    assert_eq!(w.read("peace.ini"), before);
+    // Every tab shows its own fields only.
+    for tab in 1..=6 {
+        settings_tab(&w, tab);
+        let shown: Vec<u16> = win::children(win::parent(p(SAVE))).into_iter().filter(|h| win::style(*h) & WS_VISIBLE.0 != 0).map(|h| unsafe { GetDlgCtrlID(h) } as u16).collect();
+        assert!(shown.iter().filter(|i| **i >= 1000).all(|i| i / 1000 == tab) && shown.iter().any(|i| i / 1000 == tab), "{tab}: {shown:?}");
+        assert!(shown.contains(&(TITLES + tab)) && !shown.contains(&(TABS + tab)), "{tab}");
+    }
+    for id in [LEVEL, HIDE_FIXED, WRITE_ALL, GUID, TRAY_ON + 1, SOUNDS, PREAMP_SHOWN] { w.press(Kind::Settings, id); }
+    win::set_text(p(NUMBERS + 5), "350");
+    win::set_text(p(NUMBERS + 9), "0,25");
+    win::set_text(p(NUMBERS + 7), "500");
+    w.pick(Kind::Settings, KEYS_AT + 13, 1);
+    win::send(p(KEYS_AT + 43), CB_SETCURSEL, 1, 0);
+    win::send(p(KEYS_AT + 40), BM_SETCHECK, 1, 0);
+    win::send(p(SOUNDS + 1), CB_SETCURSEL, 4, 0);
+    win::send(p(SOUNDS + 8), TBM_SETPOS, 1, 80);
+    let height = win::client(w.h).bottom;
+    // No is the answer to the question about lost changes, so the window stays.
+    w.answer(&["no"]);
+    win::send(win::parent(p(SAVE)), WM_CLOSE, 0, 0);
+    w.pump();
+    w.press(Kind::Settings, SAVE);
+    let ini = w.read("peace.ini");
+    for line in ["Show Peak Meter=0", "Hide Non-deletables=1", "Write All=1", "Write Device GUID=0", "Show Main GUI=0", "Beep on Hotkey Switch=1", "Beep on Hotkey Switch Beep=3", "Beep on Hotkey Switch Volume=80",
+        "Show Pre Amplifying Slider=1", "dB Slider Height=350", "dB Snap Value=0.25", "dB Limit=99", "Pre Amplifying Up Hotkey=+^!{UP}", "Pre Amplifying Down Hotkey=+^!{DOWN}"] {
+        assert!(ini.lines().any(|l| l == line), "{line}\n{ini}");
+    }
+    assert!(!ini.contains("Tooltips Show"), "unchanged settings stay away");
+    assert_eq!(win::client(w.h).bottom, height + 50);
+    w.app(|a| {
+        assert!(!a.items.contains_key(&id::METER));
+        assert!(!a.state.presets.contains(&"Equalizer Default".to_string()));
+        assert_eq!((a.state.snap, a.state.limits.gain, a.state.write_all), (0.25, 99.0, true));
+        assert!(a.hotkeys.wanted.iter().any(|k| k.0 == "+^!{UP}"));
+    });
+    w.check("after the settings");
+    // The fields come back as they were left.
+    settings_tab(&w, 3);
+    assert_eq!((win::text(p(NUMBERS + 5)), win::text(p(NUMBERS + 9)), win::send(p(KEYS_AT + 43), CB_GETCURSEL, 0, 0)), ("350".into(), "0.25".into(), 1));
+    // The defaults are only proposed until they are saved.
+    w.answer(&["yes"]);
+    w.press(Kind::Settings, DEFAULTS);
+    assert_eq!((win::text(p(NUMBERS + 5)), win::text(p(NUMBERS + 9))), ("300".into(), "0.5".into()));
+    assert!(w.read("peace.ini").contains("dB Slider Height=350"));
+    w.press(Kind::Settings, SAVE);
+    assert_eq!((win::client(w.h).bottom, w.app(|a| a.items.contains_key(&id::METER))), (height, true));
+}
+
+#[test]
+fn fonts_languages_and_passwords() {
+    use crate::window::settings::settings_id::*;
+    let mut w = Window::open("fonts");
+    let p = |w: &Window, id| w.part(Kind::Settings, id);
+    settings_tab(&w, 3);
+    win::set_text(p(&w, NUMBERS), "10");
+    win::send(p(&w, FONT), CB_SETCURSEL, 3, 0);
+    win::set_text(p(&w, PASSWORD), "only a test");
+    w.press(Kind::Settings, SAVE);
+    w.check("larger font");
+    let ini = w.read("peace.ini");
+    assert!(ini.contains("Configuration Font=Calibri") && ini.contains("Startup Password=0x") && !ini.contains("only a test"));
+    for (words, known) in [(&["wrong", "", "only a test"][..], true), (&[], false), (&["1", "", "2", "", "3", ""], false)] {
+        w.answer(words);
+        assert_eq!(w.app(|a| a.password_known()), known, "{words:?}");
+    }
+    settings_tab(&w, 1);
+    let german = crate::lang::LANGUAGES.iter().position(|l| l.0 == "German").unwrap();
+    win::send(p(&w, LANGUAGE), CB_SETCURSEL, german, 0);
+    notify(p(&w, LANGUAGE), CBN_SELCHANGE);
+    w.pump();
+    assert_eq!((win::text(w.item(id::SAVE)), win::text(p(&w, SAVE))), ("Speichern...".into(), "Speichern".into()));
+    w.close();
+    w.start("German");
+    w.check("German with a larger font");
+}
+
+#[test]
+fn backups_and_folders() {
+    use crate::window::settings::settings_id::*;
+    let w = Window::open("backups");
+    let (copy, other) = (w.dir.join("copy"), w.dir.join("other"));
+    fs::create_dir_all(&other).unwrap();
+    settings_tab(&w, 6);
+    w.answer(&[copy.to_str().unwrap()]);
+    w.press(Kind::Settings, BACKUP_FOLDER);
+    assert_eq!(win::text(w.part(Kind::Settings, BACKUP_SHOWN)), copy.to_str().unwrap());
+    w.answer(&["yes", ""]);
+    w.press(Kind::Settings, BACKUP);
+    assert!(copy.join("peace.ini").exists() && copy.join("Rock.peace").exists());
+    // What is lost afterwards comes back.
+    fs::remove_file(w.dir.join("Vocal.peace")).unwrap();
+    w.app(|a| { a.state.remember("General", "Font Size", "12"); a.state.list_presets(); });
+    w.answer(&["yes", ""]);
+    w.press(Kind::Settings, RESTORE);
+    assert!(w.app(|a| a.panels.is_empty() && a.state.presets.iter().any(|p| p == "Vocal")));
+    assert!(!w.read("peace.ini").contains("Font Size=12"));
+    // Another folder takes the configurations along.
+    settings_tab(&w, 1);
+    w.answer(&[other.to_str().unwrap(), "yes"]);
+    w.press(Kind::Settings, FOLDER);
+    w.press(Kind::Settings, SAVE);
+    assert!(other.join("Rock.peace").exists() && w.read("peace.ini").contains("Configurations Path="));
+    w.app(|a| { a.state.save_as("Elsewhere", None).unwrap(); });
+    assert!(other.join("Elsewhere.peace").exists() && !w.dir.join("Elsewhere.peace").exists());
+    // The copies of every start.
+    let kept = w.dir.join("Peace-rs automatic configurations backup");
+    w.app(|a| a.keep_copies()).unwrap().join().unwrap();
+    assert!(kept.join("Elsewhere.peace").exists() && kept.join("peace.ini").exists());
+}
+
+/// No text of the settings runs into its neighbour or out of the window, whatever the language.
+#[test]
+fn settings_have_room_in_every_language() { room_in_languages(0); }
+#[test]
+fn settings_have_room_in_the_other_languages() { room_in_languages(1); }
+
+fn room_in_languages(half: usize) {
+    use crate::window::settings::settings_id::*;
+    let w = Window::open(if half == 0 { "room" } else { "room 2" });
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES.iter().skip(half).step_by(2) {
+        w.app(|a| a.texts = crate::lang::Texts::new(language));
+        w.click(id::SETTINGS);
+        let panel = win::parent(w.part(Kind::Settings, SAVE));
+        let inner = win::client(panel).right;
+        assert!((900..1500).contains(&inner), "{language}: {inner}");
+        // Fields that only show up when they are needed have to fit as well.
+        let all: Vec<(u16, RECT, String, HWND)> = win::children(panel).into_iter().map(|h| (unsafe { GetDlgCtrlID(h) } as u16, win::area_in(panel, h), win::text(h), h)).collect();
+        for tab in 1..=6 {
+            let shown: Vec<(RECT, String, i32)> = all.iter().filter_map(|(id, r, text, h)| {
+                let (id, r, h) = (*id, *r, *h);
+                if (LINES[0]..=FRAME).contains(&id) || id == 3999 && r.bottom - r.top > 30 || id == TABS + tab || id >= 1000 && id / 1000 != tab { return None; }
+                if (TITLES..TITLES + 10).contains(&id) && id != TITLES + tab { return None; }
+                // The space for the box of a switch belongs to the text.
+                let own = fonts.width(text, crate::layout::Font::Normal) + if win::style(h) & 0xF == 3 || win::style(h) & 0xF == 9 { 16 } else { 0 };
+                let end = if [FOLDER_SHOWN, BACKUP_SHOWN, COPIES_SHOWN, 4998].contains(&id) || id == 0 { r.right } else { r.right.max(r.left + own) };
+                Some((r, format!("{id} {text}"), end))
+            }).collect();
+            for (a, text, end) in &shown {
+                if *end > inner { tight.push(format!("{language}/{tab}: {text} leaves the window")); }
+                for (b, other, _) in &shown {
+                    if a.left < b.left && a.top < b.top + 14 && b.top < a.top + 14 && *end > b.left { tight.push(format!("{language}/{tab}: {text} | {other} {}", b.left - end)); }
+                }
+            }
+        }
+        w.app(|a| a.close_panel(Kind::Settings));
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
+#[test]
+fn keys_of_the_sliders() {
+    use crate::window::settings::settings_id::*;
+    let w = Window::open("slider keys");
+    settings_tab(&w, 4);
+    let open = || { w.press(Kind::Settings, SLIDER_KEYS); };
+    open();
+    let p = |id| w.part(Kind::SliderKeys, id);
+    let f5 = crate::hotkey::slider_keys().iter().position(|k| k == "{F5}").unwrap() + 1;
+    w.pick(Kind::SliderKeys, SLIDER + 2, f5);
+    win::set_text(p(STEP), "2");
+    w.press(Kind::SliderKeys, HIDE);
+    // The values wait for the settings window, also when this one is opened again.
+    assert!(!w.read("peace.ini").contains("Key Slider"));
+    open();
+    // The list is filled as soon as it is used.
+    let lines = || win::send(p(SLIDER + 2), CB_GETCOUNT, 0, 0) as usize;
+    assert_eq!((lines(), win::text(p(SLIDER + 2)).as_str()), (1, "F5"));
+    win::send(win::parent(p(SLIDER + 2)), WM_COMMAND, (CBN_SETFOCUS as usize) << 16 | (SLIDER + 2) as usize, p(SLIDER + 2).0 as isize);
+    assert_eq!((lines(), win::send(p(SLIDER + 2), CB_GETCURSEL, 0, 0), win::text(p(SLIDER + 2)).as_str()), (crate::hotkey::slider_keys().len() + 1, f5 as isize, "F5"));
+    w.press(Kind::Settings, SAVE);
+    assert!(w.app(|a| a.panels.is_empty() && a.hotkeys.wanted.iter().any(|k| k == &("^!{F5}".to_string(), crate::hotkey::Action::Slider(2, 2.0)))));
+    assert!(w.read("peace.ini").contains("Key Slider 2={F5}"));
+}
+
+#[test]
+fn the_first_start_brings_configurations() {
+    let w = Window::open("first");
+    for f in ["Voice.peace", "Rock.peace"] { let _ = fs::remove_file(w.dir.join(f)); }
+    w.app(|a| { a.state.remember("General", "Install Configurations", "1"); a.install_configurations(); });
+    assert!(w.dir.join("Voice.peace").exists() && w.app(|a| a.state.presets.iter().any(|p| p == "Voice")));
+    // Nothing is left for Equalizer APO at the end if that is wanted.
+    let mut w = w;
+    w.app(|a| { a.state.remember("General", "Empty on Leave", "1"); a.state.send(); });
+    w.close();
+    assert_eq!(w.read("peace.txt"), "");
+    w.start("English");
 }

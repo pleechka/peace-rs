@@ -139,21 +139,23 @@ impl App {
             let stored = (place("X"), place("Y"));
             let at = if kind.name().is_empty() { let p = win::cursor(); Some((p.x + 5, p.y - 5)) } else { (stored != (-1, -1)).then_some(stored) };
             let p = Panel::new(self.hwnd, self.fonts.clone(), crate::panel::Setup { kind, title, size, at, icon: self.icon.0 });
+            self.tip_times(p.tips);
             build(self, &p);
             self.panels.push(p);
         }
         if self.answers.is_none() { if let Some(p) = self.panel(kind) { p.show(); } }
     }
 
-    pub(super) fn close_panel(&mut self, kind: Kind) {
+    pub fn close_panel(&mut self, kind: Kind) {
         let Some(i) = self.panels.iter().position(|p| p.kind == kind) else { return };
         let p = self.panels.remove(i);
         let r = win::window_rect(p.hwnd);
-        if r.left > -32000 && self.answers.is_none() && !kind.name().is_empty() {
+        if r.left > -32000 && self.answers.is_none() && !kind.name().is_empty() && self.state.settings.number("General", "Save Window Positions", 1.0) != 0.0 {
             for (axis, v) in [("X", r.left), ("Y", r.top)] { self.state.remember("General", &format!("Window {} {axis} Position", kind.name()), &v.to_string()); }
         }
         if kind == Kind::Commands { self.commands_closed(); }
         if kind == Kind::Volume { self.volume_closed(p.hwnd); }
+        if kind == Kind::Settings { self.close_panel(Kind::SliderKeys); }
         if kind == Kind::Effects { for k in [Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings] { self.close_panel(k); } }
         drop(p);
     }
@@ -165,6 +167,7 @@ impl App {
             Kind::Predefined | Kind::Shortcut | Kind::Export => self.extras_event(e),
             Kind::TrayVolume | Kind::Volume | Kind::Balance => self.volume_event(e),
             Kind::Hotkey | Kind::Save => self.key_event(e),
+            Kind::Settings | Kind::SliderKeys => self.settings_event(e),
         }
     }
 

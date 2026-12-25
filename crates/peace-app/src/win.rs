@@ -138,12 +138,14 @@ pub fn frame(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE) -> (i32, i32, i32, i32) {
 }
 
 /// The fonts of the window, freed with it.
-pub struct Fonts([HFONT; 5]);
+pub struct Fonts([HFONT; 6]);
 
 impl Fonts {
-    pub fn new() -> Self {
-        let font = |height, underline, quality, face: &str| {
-            let mut f = LOGFONTW { lfHeight: height, lfWeight: 400, lfUnderline: underline, lfCharSet: DEFAULT_CHARSET, lfQuality: quality, ..Default::default() };
+    /// The size in points, and the font of the list of configurations if it has its own.
+    pub fn new(size: f64, list: &str) -> Self {
+        let scale = size / 8.5;
+        let font = |height: i32, underline, quality, face: &str| {
+            let mut f = LOGFONTW { lfHeight: (height as f64 * scale).round() as i32, lfWeight: 400, lfUnderline: underline, lfCharSet: DEFAULT_CHARSET, lfQuality: quality, ..Default::default() };
             for (to, from) in f.lfFaceName.iter_mut().zip(face.encode_utf16()) { *to = from as _; }
             // SAFETY: the description outlives the call.
             unsafe { CreateFontIndirectW(&f) }
@@ -152,6 +154,7 @@ impl Fonts {
         Fonts([
             font(-11, 0, DEFAULT_QUALITY, "MS Shell Dlg"), font(-10, 0, PROOF_QUALITY, ""), font(-11, 1, PROOF_QUALITY, ""),
             font(-9, 0, PROOF_QUALITY, ""), font(-12, 0, DEFAULT_QUALITY, "Consolas"),
+            font(-11, 0, DEFAULT_QUALITY, if list.is_empty() { "MS Shell Dlg" } else { list }),
         ])
     }
     pub fn get(&self, f: Font) -> HFONT {
@@ -208,3 +211,23 @@ pub fn control(parent: HWND, id: u16, class: PCWSTR, text: &str, (x, y, cx, cy):
 pub const EDIT: PCWSTR = w!("Edit");
 pub const BUTTON: PCWSTR = w!("Button");
 pub const STATIC: PCWSTR = w!("Static");
+
+/// Where a control is in its window.
+pub fn area_in(window: HWND, control: HWND) -> RECT {
+    let r = window_rect(control);
+    let mut p = POINT { x: r.left, y: r.top };
+    // SAFETY: the point outlives the call.
+    unsafe { let _ = ScreenToClient(window, &mut p); }
+    RECT { left: p.x, top: p.y, right: p.x + r.right - r.left, bottom: p.y + r.bottom - r.top }
+}
+
+/// All controls of a window.
+pub fn children(h: HWND) -> Vec<HWND> {
+    let mut all = Vec::new();
+    // SAFETY: plain window calls.
+    unsafe {
+        let mut next = GetWindow(h, GW_CHILD);
+        while let Ok(c) = next { all.push(c); next = GetWindow(c, GW_HWNDNEXT); }
+    }
+    all
+}

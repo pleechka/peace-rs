@@ -15,14 +15,23 @@ pub struct Store {
     pub dir: PathBuf,
     /// False for a folder given on the command line, e.g. for tests.
     pub live: bool,
+    /// Where the configurations are, normally the same folder.
+    pub folder: PathBuf,
 }
 
 impl Store {
     pub fn open(custom: Option<PathBuf>) -> Self {
         match custom {
-            Some(dir) => Store { dir, live: false },
-            None => Store { dir: config_path().unwrap_or_else(|| r"C:\Program Files\EqualizerAPO\config".into()), live: true },
+            Some(dir) => Store { folder: dir.clone(), dir, live: false },
+            None => { let dir = config_path().unwrap_or_else(|| r"C:\Program Files\EqualizerAPO\config".into()); Store { folder: dir.clone(), dir, live: true } }
         }
+    }
+
+    /// Follows the setting for the folder of the configurations.
+    pub fn find_folder(&mut self, ini: &Ini) {
+        let folder = ini.get("General", "Configurations Path").map(|p| PathBuf::from(p.trim_end_matches('\\'))).filter(|p| p.is_dir());
+        // The settings of a copy may still name the real folder, which is not to be touched.
+        self.folder = folder.filter(|f| self.live || f.starts_with(&self.dir)).unwrap_or_else(|| self.dir.clone());
     }
 
     pub fn settings(&self) -> Ini {
@@ -41,7 +50,7 @@ impl Store {
     }
 
     pub fn path(&self, preset: &str) -> PathBuf {
-        self.dir.join(format!("{preset}.peace"))
+        self.folder.join(format!("{preset}.peace"))
     }
 
     pub fn load(&self, preset: &str, limits: &Limits) -> std::io::Result<Config> {
@@ -49,7 +58,7 @@ impl Store {
     }
 
     pub fn presets(&self) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(&self.dir).into_iter().flatten().flatten()
+        let mut v: Vec<String> = fs::read_dir(&self.folder).into_iter().flatten().flatten()
             .map(|f| f.path())
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("peace")))
             .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))

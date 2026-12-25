@@ -46,6 +46,38 @@ const SIGNS: &[(char, VIRTUAL_KEY)] = &[
     ('[', VK_OEM_4), (']', VK_OEM_6), ('\\', VK_OEM_5), ('/', VK_OEM_2), ('-', VK_OEM_MINUS), ('=', VK_OEM_PLUS), ('.', VK_OEM_PERIOD), (',', VK_OEM_COMMA), (';', VK_OEM_1), ('\'', VK_OEM_7), ('`', VK_OEM_3), (' ', VK_SPACE),
 ];
 
+/// The keys of the settings, in the order of Peace. Names in braces are special keys.
+const FIRST: [&str; 4] = ["{HOME}", "{ENTER}", "{BACKSPACE}", "{SPACE}"];
+const MORE: [&str; 7] = ["{END}", "{INSERT}", "{DELETE}", "{PRINTSCREEN}", "{SCROLLLOCK}", "{CAPSLOCK}", "{NUMLOCK}"];
+const ARROWS: [&str; 6] = ["{UP}", "{DOWN}", "{RIGHT}", "{LEFT}", "{PGUP}", "{PGDN}"];
+
+fn numbered(name: &str, numbers: std::ops::RangeInclusive<u8>) -> impl Iterator<Item = String> + '_ { numbers.map(move |n| format!("{{{name}{n}}}")) }
+fn pad() -> impl Iterator<Item = String> { numbered("NUMPAD", 0..=9).chain(["{NUMPADDIV}", "{NUMPADMULT}", "{NUMPADADD}", "{NUMPADSUB}"].map(String::from)) }
+fn signs(text: &str) -> impl Iterator<Item = String> + '_ { text.chars().map(String::from) }
+
+/// Keys for a hotkey of the whole program.
+pub fn program_keys() -> Vec<String> {
+    FIRST.into_iter().chain(MORE).map(String::from).chain(numbered("F", 1..=12)).chain(pad()).chain(signs("1234567890abcdefghijklmnopqrstuvwxyz")).collect()
+}
+
+/// Keys that move a slider.
+pub fn slider_keys() -> Vec<String> {
+    let named = ["{ENTER}", "{BACKSPACE}", "{SPACE}", "{HOME}", "{END}", "{INSERT}", "{PRINTSCREEN}"];
+    signs("1234567890abcdefghijklmnopqrstuvwxyz-=[];',./").chain(numbered("F", 1..=12)).chain(pad()).chain(named.into_iter().chain(ARROWS).map(String::from)).collect()
+}
+
+/// How a key is called in a list.
+pub fn name(key: &str) -> String {
+    let inner = key.trim_matches(['{', '}']);
+    match inner {
+        "NUMPADDIV" => "Numpad /".into(), "NUMPADMULT" => "Numpad *".into(), "NUMPADADD" => "Numpad +".into(), "NUMPADSUB" => "Numpad -".into(),
+        "PRINTSCREEN" => "Print Screen".into(), "SCROLLLOCK" => "Scroll Lock".into(), "CAPSLOCK" => "Caps Lock".into(), "NUMLOCK" => "Num Lock".into(), "PGUP" => "Page Up".into(), "PGDN" => "Page Down".into(),
+        _ if inner.starts_with("NUMPAD") => inner.replace("NUMPAD", "Numpad "),
+        _ if inner.len() > 3 || inner == "UP" => format!("{}{}", &inner[..1], inner[1..].to_lowercase()),
+        _ => inner.into(),
+    }
+}
+
 /// Puts a stored key behind modifiers.
 pub fn combine(modifiers: &str, key: &str) -> String {
     if key.chars().count() == 1 || key.starts_with('{') { format!("{modifiers}{key}") } else { format!("{modifiers}{{{key}}}") }
@@ -131,6 +163,8 @@ mod tests {
         assert_eq!(parse("{volume_up}"), Some((HOT_KEY_MODIFIERS(0), VK_VOLUME_UP)));
         for bad in ["", "^!", "^!{F99}", "^!{NOTHING}", "é"] { assert_eq!(parse(bad), None, "{bad}"); }
         // Every key of the list can be used.
+        for stored in program_keys().iter().chain(&slider_keys()) { assert!(parse(stored).is_some(), "{stored}"); }
+        assert_eq!(["{F5}", "{NUMPAD7}", "{HOME}", "{UP}", "a", "{PGDN}"].map(name), ["F5", "Numpad 7", "Home", "Up", "a", "Page Down"]);
         for (stored, _) in KEYS { assert!(parse(&combine("^!", stored)).is_some_and(|k| k.0 == both), "{stored}"); }
     }
 }

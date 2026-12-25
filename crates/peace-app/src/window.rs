@@ -35,6 +35,7 @@ pub mod commands;
 pub mod effects;
 pub mod extras;
 pub mod keys;
+pub mod settings;
 pub mod tray;
 pub mod volume;
 use tray::Tray;
@@ -127,6 +128,10 @@ pub struct App {
     pub hotkeys: Hotkeys,
     /// The slider a key moved last.
     key_slider: Option<usize>,
+    /// Size of the texts and the font of the list.
+    font: (f64, String),
+    /// What belongs to the settings window.
+    shown: settings::Shown,
     /// The configuration the hotkey window is about.
     key_preset: String,
     /// The icon chosen in the window for saving.
@@ -158,6 +163,7 @@ pub fn create(options: Options) -> HWND {
         let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES });
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &HSTRING::from(TITLE), STYLE, 0, 0, 200, 200, None, None, Some(win::instance()), None).unwrap_or_default();
         let app = Box::new(RefCell::new(App::new(hwnd, options, icon)));
+        app.borrow_mut().read_settings();
         app.borrow_mut().rebuild();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(app) as isize);
         hwnd
@@ -167,10 +173,16 @@ pub fn create(options: Options) -> HWND {
 /// Shows the window until it is closed. True when the program shall start again.
 pub fn run(mut options: Options) -> bool {
     let measured = options.measure.as_ref().map(|m| m.0);
-    let (preset, hidden) = (options.preset.take(), options.hidden);
+    let (preset, mut hidden) = (options.preset.take(), options.hidden);
     let hwnd = create(options);
+    if with(hwnd, |a| a.password_known()) != Some(true) {
+        // SAFETY: a window of this thread.
+        unsafe { let _ = DestroyWindow(hwnd); }
+        return false;
+    }
     with(hwnd, |a| {
         a.go_live();
+        hidden |= a.tray_active() && a.state.settings.number("General", "Show Main GUI", 1.0) == 0.0;
         if let Some(name) = preset { a.activate(&name); }
     });
     // SAFETY: plain window calls and the usual message loop.
@@ -273,13 +285,10 @@ impl App {
         let number = |section, key, default| ini.number(section, key, default);
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
-            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Rc::new(Fonts::new()), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
+            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
-            anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: number("General", "Pre Amplifying Hotkey Step", 1.0).abs().max(0.1),
-            wheel: number("Changing Sliders", "Mousewheel Value", 1.0),
-            shape: (number("Changing Sliders", "Add dB Value", 0.5), number("Changing Sliders", "Expand dB Ratio", 1.25), number("Changing Sliders", "Compress dB Ratio", 0.8)),
-            confirm: number("General", "Confirm Configuration", 2.0) as i32, esc_to_tray: number("General", "Esc To Tray", 0.0) == 1.0,
+            anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: HWND::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
             // SAFETY: a constant name.
             taskbar_message: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, quit: false, measure: options.measure.map(|(t, f)| (t, f, Vec::new())), answers: None,
@@ -301,7 +310,7 @@ impl App {
         let l = {
             let fonts = &self.fonts;
             layout::build(&Params {
-                bands: self.state.shown, wide_list: self.wide_list, small: self.small, rows: self.rows, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
+                bands: self.state.shown, wide_list: self.wide_list, level: self.state.settings.number("General", "Show Peak Meter", 1.0) == 1.0, small: self.small, rows: self.rows, sizes: self.sizes, screen: (work.right - work.left - fw, work.bottom - work.top - fh),
                 gain: self.state.limits.gain, preamp: self.state.limits.preamp, texts: &self.texts, width_of: &|text, font| fonts.width(text, font) + if font == Font::Link { 12 } else { 8 },
             })
         };
@@ -315,6 +324,7 @@ impl App {
             if self.tips.is_invalid() {
                 self.tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WINDOW_STYLE(WS_POPUP.0 | TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(self.hwnd), None, Some(win::instance()), None).unwrap_or_default();
                 win::send(self.tips, TTM_SETMAXTIPWIDTH, 0, 1000);
+                self.tip_times(self.tips);
             }
         }
         self.place_controls(&l);
@@ -772,7 +782,12 @@ impl App {
             WRITTEN => self.fill_message(),
             form::CHOSEN => self.choose_filter(w),
             panel::EVENT => if let Some(e) = panel::Event::unpack(w, l) { self.panel_event(e) },
-            panel::CLOSED => if let Some(kind) = panel::Kind::from(w) { self.close_panel(kind) },
+            panel::CLOSED => match panel::Kind::from(w) {
+                Some(panel::Kind::Settings) => if self.settings_may_close() { self.close_panel(panel::Kind::Settings) },
+                Some(panel::Kind::SliderKeys) => self.take_slider_keys(),
+                Some(kind) => self.close_panel(kind),
+                None => {}
+            },
             graph::CLOSED => self.graph = HWND::default(),
             TRAY => self.tray_message(l as u32),
             WM_COPYDATA => return Some(self.request(l) as isize),
@@ -1076,6 +1091,7 @@ impl App {
             id::SHORTCUT => self.open_shortcut(),
             id::EXPORT => self.open_export(),
             id::SAVE => self.save_dialog(),
+            id::SETTINGS => self.open_settings(),
             id::HOTKEY => self.open_hotkey(),
             id::DETACH | id::ATTACH => self.detach_volume(control == id::DETACH),
             id::RENAME => self.rename_dialog(),
@@ -1100,7 +1116,7 @@ impl App {
             id::HELP => self.open(HOME),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
                 if self.state.speaker().bands[i].disabled { self.right_click(control) } else { self.filter_popup(i) }
-            } else if matches!(control, id::TEST | id::AUTOEQ | id::SETTINGS | id::AUTOMATION | id::MIDI) {
+            } else if matches!(control, id::TEST | id::AUTOEQ | id::AUTOMATION | id::MIDI) {
                 self.not_ported(control);
             },
         }
@@ -1301,13 +1317,18 @@ impl App {
     }
 
     /// Asks for one line of text.
-    fn ask_line(&mut self, title: &str, label: &str, text: &str) -> Option<String> {
+    fn ask_line(&mut self, title: &str, label: &str, text: &str) -> Option<String> { self.ask_text(title, label, text, false) }
+
+    /// The same without showing what is typed.
+    fn ask_secret(&mut self, label: &str) -> Option<String> { self.ask_text(SHORT, label, "", true) }
+
+    fn ask_text(&mut self, title: &str, label: &str, text: &str, secret: bool) -> Option<String> {
         if let Some(a) = &mut self.answers { return (!a.is_empty()).then(|| a.remove(0)); }
         let mut answer = String::new();
         let mut act = |h: HWND, control: u16, _| { if control == form::OK { answer = win::text(form::item(h, 100)); } control == form::OK };
         let mut f = Form::new(&self.fonts, title, (420, 100), &mut act);
         f.label(0, 15, 15, 390, label);
-        f.edit(100, 15, 35, 390, text);
+        if secret { f.secret(100, 15, 35, 390); } else { f.edit(100, 15, 35, 390, text); }
         f.button(form::OK, 220, 65, "OK");
         f.button(form::CANCEL, 317, 65, self.texts.get(2360));
         let done = f.show(self.dialog_start());
@@ -1400,10 +1421,17 @@ impl App {
     }
 
     fn choose_file(&mut self) -> Option<PathBuf> {
+        self.choose_a_file("", "Equalizer APO, AutoEq, REW, Peace (*.txt, *.peace)\0*.txt;*.peace\0*.*\0*.*\0")
+    }
+
+    /// `filter` holds names and patterns, each with a zero behind it.
+    fn choose_a_file(&mut self, title: &str, filter: &str) -> Option<PathBuf> {
+        if let Some(a) = &mut self.answers { return (!a.is_empty()).then(|| a.remove(0).into()); }
+        let (title, filter) = (HSTRING::from(title), HSTRING::from(filter));
         let mut file = [0u16; 1024];
         let mut o = OPENFILENAMEW {
             lStructSize: size_of::<OPENFILENAMEW>() as u32, hwndOwner: self.dialog_start(), lpstrFile: PWSTR(file.as_mut_ptr()), nMaxFile: file.len() as u32,
-            lpstrFilter: w!("Equalizer APO, AutoEq, REW, Peace (*.txt, *.peace)\0*.txt;*.peace\0*.*\0*.*\0"), Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, ..Default::default()
+            lpstrFilter: PCWSTR(filter.as_ptr()), lpstrTitle: if title.is_empty() { PCWSTR::null() } else { PCWSTR(title.as_ptr()) }, Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR, ..Default::default()
         };
         // SAFETY: the buffers outlive the call.
         let chosen = unsafe { GetOpenFileNameW(&mut o) }.as_bool();
@@ -1531,11 +1559,12 @@ impl App {
         if self.state.store.live && self.state.allowed() {
             let r = win::window_rect(self.hwnd);
             // A minimised window is far outside the screen.
-            if r.left > -32000 {
+            if r.left > -32000 && self.state.settings.number("General", "Save Window Positions", 1.0) != 0.0 {
                 self.state.store.set("Window Main X Position", &r.left.to_string());
                 self.state.store.set("Window Main Y Position", &r.top.to_string());
             }
         }
+        if self.state.settings.number("General", "Empty on Leave", 0.0) == 1.0 { self.state.leave_empty(); }
         self.hide_tray();
         self.hotkeys.release(self.hwnd);
         RESTART.set(self.restart);
@@ -1549,6 +1578,10 @@ impl App {
         if self.tray_active() { self.show_tray(); }
         if self.state.settings.number("General", "Volume Show", 0.0) == 1.0 { self.open_volume(); }
         self.fill_detached();
+        self.install_configurations();
+        if self.state.store.live { let _ = self.keep_copies(); }
+        // The commands were taken away at the end.
+        if self.state.settings.number("General", "Empty on Leave", 0.0) == 1.0 { self.state.send(); }
     }
 
     /// Every half second: moves the pre amplifying of a copy of the settings, then reports and ends.

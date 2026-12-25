@@ -14,6 +14,7 @@ mod measure;
 mod meter;
 mod osd;
 mod panel;
+mod password;
 mod picture;
 mod shortcut;
 mod sound;

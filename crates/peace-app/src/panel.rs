@@ -1,7 +1,7 @@
 //! Windows beside the main window: effects, commands, settings and so on.
 //! They only hold controls; whatever happens in them is posted to the main window.
 use crate::{knob::{self, Kind as Knob}, layout::Font, picture::Icon, win::{self, Fonts}};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use windows::{
     core::{w, HSTRING, PCWSTR, PWSTR},
     Win32::{
@@ -34,10 +34,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys }
 
 impl Kind {
-    const ALL: [Kind; 14] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save];
+    const ALL: [Kind; 16] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -45,10 +45,12 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
-            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save",
+            Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save => "Save", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings",
             Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance => "",
         }
     }
+    /// All windows whose place is remembered.
+    pub fn names() -> impl Iterator<Item = &'static str> { Self::ALL.into_iter().map(Kind::name).filter(|n| !n.is_empty()) }
     /// Disappears when something else is clicked.
     fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume) }
     /// Stays above all programs, whatever happens to the main window.
@@ -71,7 +73,7 @@ impl Event {
 pub struct Panel {
     pub kind: Kind,
     pub hwnd: HWND,
-    tips: HWND,
+    pub tips: HWND,
     fonts: Rc<Fonts>,
     icons: RefCell<Vec<Icon>>,
 }
@@ -117,6 +119,15 @@ impl Panel {
         }
     }
 
+    /// Another width of the inner part; the middle stays where it is.
+    pub fn widen(&self, width: i32) {
+        let (r, by) = (win::window_rect(self.hwnd), width - win::client(self.hwnd).right);
+        let work = win::work_area(POINT { x: (r.left + r.right) / 2, y: r.top });
+        let w = r.right - r.left + by;
+        // SAFETY: plain window call.
+        unsafe { let _ = SetWindowPos(self.hwnd, None, (r.left - by / 2).min(work.right - w).max(work.left), r.top, w, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); }
+    }
+
     pub fn show(&self) {
         // SAFETY: plain window calls.
         unsafe {
@@ -152,9 +163,14 @@ impl Panel {
     }
     pub fn combo(&self, id: u16, x: i32, y: i32, w: i32, lines: &[&str], chosen: usize, tip: &str) -> HWND {
         let h = self.add(id, w!("ComboBox"), (x, y, w, 300), 0x0021_0003, 0, Font::Normal, "", tip);
-        for l in lines { win::send_text(h, CB_ADDSTRING, 0, l); }
+        fill(h, lines.iter().copied());
         win::send(h, CB_SETCURSEL, chosen, 0);
         h
+    }
+    /// A list with many lines that is only filled when somebody uses it, so a window with dozens of them opens at once.
+    pub fn late_combo(&self, id: u16, x: i32, y: i32, w: i32, lines: &Rc<[String]>, chosen: usize, tip: &str) {
+        let h = self.combo(id, x, y, w, &[&lines[chosen]], 0, tip);
+        WAITING.with_borrow_mut(|all| all.insert(h.0 as usize, (lines.clone(), chosen)));
     }
     pub fn radio(&self, id: u16, x: i32, y: i32, text: &str, tip: &str, on: bool, first: bool) {
         let h = self.add(id, win::BUTTON, (x, y, self.width(text) + 16, 18), 0x0000_0009 | if first { 0x0003_0000 } else { 0 }, 0, Font::Normal, text, tip);
@@ -238,7 +254,7 @@ impl Panel {
     fn tool(&self, control: HWND, text: &HSTRING) -> TTTOOLINFOW {
         TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_IDISHWND | TTF_SUBCLASS, hwnd: self.hwnd, uId: control.0 as usize, lpszText: PWSTR(text.as_ptr() as _), ..Default::default() }
     }
-    fn tip(&self, control: HWND, text: &str) {
+    pub fn tip(&self, control: HWND, text: &str) {
         let text = HSTRING::from(text);
         win::send(self.tips, TTM_ADDTOOLW, 0, &self.tool(control, &text) as *const _ as isize);
     }
@@ -257,8 +273,16 @@ impl Panel {
     pub fn text(&self, id: u16) -> String { win::text(self.item(id)) }
     pub fn set(&self, id: u16, text: &str) { win::set_text(self.item(id), text); }
     pub fn checked(&self, id: u16) -> bool { win::send(self.item(id), BM_GETCHECK, 0, 0) == BST_CHECKED.0 as isize }
-    pub fn chosen(&self, id: u16) -> usize { win::send(self.item(id), CB_GETCURSEL, 0, 0).max(0) as usize }
-    pub fn choose(&self, id: u16, i: usize) { win::send(self.item(id), CB_SETCURSEL, i, 0); }
+    pub fn chosen(&self, id: u16) -> usize {
+        if let Some(i) = WAITING.with_borrow(|all| all.get(&(self.item(id).0 as usize)).map(|w| w.1)) { return i; }
+        win::send(self.item(id), CB_GETCURSEL, 0, 0).max(0) as usize
+    }
+    pub fn choose(&self, id: u16, i: usize) {
+        let h = self.item(id);
+        let line = WAITING.with_borrow_mut(|all| all.get_mut(&(h.0 as usize)).map(|w| { w.1 = i; w.0.get(i).cloned().unwrap_or_default() }));
+        if let Some(line) = &line { fill(h, std::iter::once(line.as_str())); }
+        win::send(h, CB_SETCURSEL, if line.is_some() { 0 } else { i }, 0);
+    }
     pub fn enable(&self, id: u16, on: bool) {
         win::enable(self.item(id), on);
         for part in PARTS {
@@ -279,7 +303,31 @@ impl Drop for Panel {
     fn drop(&mut self) {
         // SAFETY: created in `new`.
         unsafe { let _ = DestroyWindow(self.hwnd); }
+        // SAFETY: only asks whether the window is still there.
+        WAITING.with_borrow_mut(|all| all.retain(|h, _| unsafe { IsWindow(Some(HWND(*h as _))) }.as_bool()));
     }
+}
+
+/// The lines of a list and the chosen one.
+type Lines = (Rc<[String]>, usize);
+thread_local! {
+    /// Lists that are not filled yet.
+    static WAITING: RefCell<HashMap<usize, Lines>> = RefCell::default();
+}
+
+/// Replaces the lines of a drop-down list. It would measure and paint itself after every line.
+pub fn fill<'a>(list: HWND, lines: impl Iterator<Item = &'a str>) {
+    win::send(list, WM_SETREDRAW, 0, 0);
+    win::send(list, CB_RESETCONTENT, 0, 0);
+    for l in lines { win::send_text(list, CB_ADDSTRING, 0, l); }
+    win::send(list, WM_SETREDRAW, 1, 0);
+}
+
+/// Fills a list that waited for it.
+fn fill_late(list: HWND) {
+    let Some((lines, chosen)) = WAITING.with_borrow_mut(|all| all.remove(&(list.0 as usize))) else { return };
+    fill(list, lines.iter().map(String::as_str));
+    win::send(list, CB_SETCURSEL, chosen, 0);
 }
 
 /// The enabled knob around a point: Peace takes twice the size of a knob.
@@ -308,6 +356,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     match msg {
         WM_COMMAND => {
             let (id, code) = (w.0 as u16, (w.0 >> 16) as u16);
+            if matches!(code as u32, CBN_SETFOCUS | CBN_DROPDOWN) { fill_late(HWND(l.0 as _)); }
             match id {
                 2 => win::post(h, WM_CLOSE, 0, 0),
                 // Enter takes over what was typed.
