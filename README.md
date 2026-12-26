@@ -38,7 +38,7 @@ The sound itself is changed by [Equalizer APO](https://sourceforge.net/projects/
 
 ## Better than a port
 
-It started as a plain port. On my PC the level meter of Peace stuttered and presets sometimes took a moment to kick in, and the PC isn't to blame, so I rewrote it from AutoIt in Rust. By now it does more than that: many of the things below are what people have been asking for.
+peace-rs isn't just Peace in another programming language. It started that way: on my PC the level meter of Peace stuttered and presets sometimes took a moment to kick in, and the PC isn't to blame, so I rewrote it from AutoIt in Rust. Since then it has become an improved version, and many of the improvements are things people have been asking for:
 
 - **It finds out why you hear no difference.** That's the question most people have with Equalizer APO. Click *No effect?* and peace-rs goes through everything that can be in the way: is Equalizer APO there, is it connected to the device you are listening on, did a Windows update get in between? You get the reason and a button that takes care of it. *New in 1.1*
 - **One setup for everything.** It downloads Equalizer APO from its official page and starts its installer. peace-rs itself doesn't need administrator rights. *New in 1.1*
@@ -71,7 +71,7 @@ It started as a plain port. On my PC the level meter of Peace stuttered and pres
 <details>
 <summary>How these numbers were measured</summary>
 
-All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was measured with music playing. peace-rs was measured with its built-in test signal (`--demo`), which moves the bars in almost every frame, so that's its worst case. When it's quiet the CPU use drops to almost nothing. The numbers for peace-rs are from 1.0.0. I compared 1.1 with the version before it in the same way: it starts in 0.20 instead of 0.24 seconds, needs 1.5 MB less memory and just as little CPU. Themes and headphones are in a file of their own, because Windows checks the whole program at every start. The runs were not made at the same moment, so read the table as "roughly this much", not as a lab result.
+All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was measured with music playing. peace-rs was measured with its built-in test signal (`--demo`), which moves the bars in almost every frame, so that's its worst case. When it's quiet the CPU use drops to almost nothing. The numbers for peace-rs are from 1.0.0. I compared 1.1 with the version before it in the same way: it starts in about 0.2 instead of 0.24 seconds, needs 1.5 MB less memory and just as little CPU. Themes and headphones are in a file of their own, because Windows checks the whole program at every start. The runs were not made at the same moment, so read the table as "roughly this much", not as a lab result.
 
 </details>
 
