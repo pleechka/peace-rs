@@ -442,7 +442,7 @@ impl App {
         if self.state.store.live { crate::shortcut::known_folder(&FOLDERID_Documents) } else { None }.unwrap_or_else(|| self.state.store.dir.clone())
     }
 
-    fn backup_folder(&self) -> String {
+    pub(super) fn backup_folder(&self) -> String {
         self.state.settings.get(G, "Backup Folder").filter(|f| !f.is_empty()).map_or_else(|| self.documents().join(format!("{SHORT} backup")).display().to_string(), str::to_string)
     }
 
@@ -611,8 +611,8 @@ impl App {
             (RESTART_AUDIO, 0) => self.restart_audio(),
             (OUTPUT, 0) => self.open(PCWSTR(HSTRING::from(self.state.store.dir.join("peace.txt").as_os_str()).as_ptr())),
             (BACKUP_FOLDER, 0) => self.choose_backup(),
-            (BACKUP, 0) => self.back_up(),
-            (RESTORE, 0) => self.restore(),
+            (BACKUP, 0) => self.back_up(Kind::Settings, BACKUP_SETTINGS),
+            (RESTORE, 0) => self.restore(Kind::Settings, RESTORE_SETTINGS),
             (BACKUP_SETTINGS | BACKUP_FILES | RESTORE_SETTINGS | RESTORE_FILES, 0) => {
                 // Peace stores these at once.
                 let Some((key, on)) = self.panel(Kind::Settings).and_then(|p| Some((checks().find(|c| c.id == e.id)?.key, p.checked(e.id)))) else { return };
@@ -744,7 +744,7 @@ impl App {
         if let Some(p) = self.panel(Kind::Settings) { p.set(FOLDER_SHOWN, &self.state.store.folder.display().to_string()); }
     }
 
-    fn choose_backup(&mut self) {
+    pub(super) fn choose_backup(&mut self) {
         let old = PathBuf::from(self.backup_folder());
         let Some(folder) = self.choose_folder(self.texts.get(1453).to_string().as_str(), &old) else { return };
         let text = folder.display().to_string();
@@ -753,17 +753,17 @@ impl App {
     }
 
     /// The question for what was chosen: both, only the settings or only the configurations.
-    fn backup_question(&mut self, settings: u16, texts: [u16; 4]) -> Option<(bool, bool)> {
-        let chosen = self.panel(Kind::Settings).map(|p| (p.checked(settings), p.checked(settings + 1)))?;
+    fn backup_question(&mut self, kind: Kind, settings: u16, texts: [u16; 4]) -> Option<(bool, bool)> {
+        let chosen = self.panel(kind).map(|p| (p.checked(settings), p.checked(settings + 1)))?;
         let text = self.texts.get(match chosen { (true, true) => texts[0], (true, false) => texts[1], (false, true) => texts[2], _ => texts[3] });
         if chosen == (false, false) { self.tell(text); return None; }
         self.ask(text).then_some(chosen)
     }
 
-    fn back_up(&mut self) {
+    pub(super) fn back_up(&mut self, kind: Kind, checks: u16) {
         let folder = PathBuf::from(self.backup_folder());
         if folder == self.state.store.folder { return self.tell(self.texts.get(1456)); }
-        let Some((settings, files)) = self.backup_question(BACKUP_SETTINGS, [1464, 1465, 1466, 1467]) else { return };
+        let Some((settings, files)) = self.backup_question(kind, checks, [1464, 1465, 1466, 1467]) else { return };
         let store = &self.state.store;
         let result = std::fs::create_dir_all(&folder)
             .and_then(|()| if settings { std::fs::copy(store.dir.join("peace.ini"), folder.join("peace.ini")).map(|_| ()) } else { Ok(()) })
@@ -772,10 +772,10 @@ impl App {
         self.tell(&text);
     }
 
-    fn restore(&mut self) {
+    pub(super) fn restore(&mut self, kind: Kind, checks: u16) {
         let folder = PathBuf::from(self.backup_folder());
         if !self.state.allowed() { return self.fill_message(); }
-        let Some((settings, files)) = self.backup_question(RESTORE_SETTINGS, [1474, 1475, 1476, 1477]) else { return };
+        let Some((settings, files)) = self.backup_question(kind, checks, [1474, 1475, 1476, 1477]) else { return };
         let store = &self.state.store;
         let result = if settings { std::fs::copy(folder.join("peace.ini"), store.dir.join("peace.ini")).map(|_| ()) } else { Ok(()) }
             .and_then(|()| if files { copy_configurations(&folder, &store.folder) } else { Ok(()) });
@@ -864,7 +864,7 @@ impl App {
     }
 }
 
-fn configurations(folder: &Path) -> Vec<PathBuf> {
+pub(super) fn configurations(folder: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("peace"))).collect()
 }
 

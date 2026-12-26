@@ -156,6 +156,15 @@ impl Store {
         fs::write(file, "Include: peace.txt\r\n")
     }
 
+    /// Gives `config.txt` back what `include` took away. False when there is nothing to give back.
+    pub fn exclude(&self) -> std::io::Result<bool> {
+        let (file, copy) = (self.dir.join("config.txt"), self.dir.join("configbeforePeace-rs.txt"));
+        let ours = fs::read(&file).is_ok_and(|b| ini::decode(&b).trim() == "Include: peace.txt");
+        if !ours || !copy.exists() { return Ok(false); }
+        fs::copy(&copy, &file)?;
+        Ok(true)
+    }
+
     /// The original program writes the same files, so both must not run together.
     pub fn original_running(&self) -> bool {
         // SAFETY: plain window lookup.

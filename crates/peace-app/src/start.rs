@@ -11,7 +11,7 @@ pub struct Request {
 
 /// What a second start does with the window of the running program.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Show { Stay = 0, Reveal = 1, Hide = 2 }
+pub enum Show { Stay = 0, Reveal = 1, Hide = 2, /** The setup needs its files. */ Quit = 3 }
 
 impl Request {
     pub fn new(arguments: &[String]) -> Request {
@@ -46,7 +46,7 @@ impl Request {
 
 /// The arguments for a shortcut.
 pub fn arguments(preset: Option<&str>, start: Option<Show>) -> String {
-    let words = match start { None => "", Some(Show::Reveal) => " \"start\"", Some(Show::Hide) => " \"start\" \"hide\"", Some(Show::Stay) => " \"start\" \"stay\"" };
+    let words = match start { None => "", Some(Show::Reveal) => " \"start\"", Some(Show::Hide) => " \"start\" \"hide\"", Some(Show::Stay | Show::Quit) => " \"start\" \"stay\"" };
     match preset {
         Some(p) => format!("\"{p}\"{words}"),
         // Without a configuration there is nothing to say but to stay hidden.

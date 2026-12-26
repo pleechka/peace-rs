@@ -3100,3 +3100,127 @@ fn settings_keep_letters_of_every_alphabet() {
     store.set_file(&w.dir.join("new.ini"), "Ключи", "音", "é");
     assert_eq!(ini::Ini::parse(&ini::decode(&fs::read(w.dir.join("new.ini")).unwrap())).get("Ключи", "音"), Some("é"));
 }
+
+#[test]
+fn the_setup_installs_and_uninstalls() {
+    use crate::window::setup::{listed, setup_id::*};
+    let w = Window::open("setup");
+    let source = w.dir.join("downloaded.exe");
+    fs::write(&source, "a new program").unwrap();
+    let program = w.dir.join("peace-rs.exe");
+    fs::write(&program, "an old program").unwrap();
+    w.answer(&[]);
+    w.app(|a| { a.setup_from = Some(source.clone()); a.open_setup(1); });
+    let key = w.app(|a| a.list_key());
+    let text = |w: &Window, id: u16| win::text(w.part(Kind::Setup, id));
+    let seen = |w: &Window, id: u16| win::style(w.part(Kind::Setup, id)) & WS_VISIBLE.0 != 0;
+    assert!(seen(&w, INSTALL) && !seen(&w, REMOVE));
+    w.press(Kind::Setup, ON_DESKTOP);
+    w.press(Kind::Setup, INSTALL);
+    assert_eq!((fs::read_to_string(&program).unwrap().as_str(), text(&w, DONE).as_str()), ("a new program", "Done. Peace-rs is ready to start."));
+    assert!(!w.dir.join("peace-rs.new").exists());
+    // Only the start menu was wanted. The settings say which language the program starts with.
+    assert!(!w.dir.join("Desktop/Peace-rs.lnk").exists() && w.dir.join("Start menu/Peace-rs.lnk").exists());
+    assert!(w.read("peace.ini").contains("Language=English"));
+    assert_eq!(listed(&key, "DisplayVersion").as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(listed(&key, "UninstallString").unwrap(), format!("\"{}\" --setup uninstall", program.display()));
+
+    // Everything goes that belongs to the program, and nothing else.
+    fs::create_dir_all(w.dir.join("Startup")).unwrap();
+    for name in ["Desktop/Peace-rs - Rock.lnk", "Desktop/Peace.lnk", "Desktop/Peace-rs notes.txt", "Startup/Peace-rs.lnk"] { fs::write(w.dir.join(name), "").unwrap(); }
+    fs::write(w.dir.join("configbeforePeace-rs.txt"), "Preamp: -3 dB\r\n").unwrap();
+    win::send(win::parent(w.part(Kind::Setup, REMOVE)), WM_COMMAND, window::tabs::TABS as usize + 2, 0);
+    w.pump();
+    assert!(!seen(&w, INSTALL) && seen(&w, REMOVE));
+    w.answer(&["no"]);
+    w.press(Kind::Setup, REMOVE);
+    assert!(program.exists());
+    w.answer(&["yes"]);
+    w.press(Kind::Setup, REMOVE);
+    assert_eq!((program.exists(), text(&w, REMOVED).as_str(), listed(&key, "DisplayName")), (false, "Peace-rs has been removed.", None));
+    let there = ["Desktop/Peace-rs - Rock.lnk", "Startup/Peace-rs.lnk", "Start menu/Peace-rs.lnk", "Desktop/Peace.lnk", "Desktop/Peace-rs notes.txt", "Rock.peace", "peace.ini"].map(|n| w.dir.join(n).exists());
+    assert_eq!(there, [false, false, false, true, true, true, true]);
+    assert_eq!(w.read("config.txt"), "Preamp: -3 dB\r\n");
+    close_window(&w, Kind::Setup, REMOVE);
+    assert!(with(w.h, |_| ()).is_none(), "the setup is still open");
+}
+
+#[test]
+fn the_setup_leaves_the_files_of_the_original_alone() {
+    use crate::window::setup::setup_id::*;
+    let w = Window::open("setup original");
+    fs::write(w.dir.join("Peace.exe"), "").unwrap();
+    fs::write(w.dir.join("peace-rs.exe"), "").unwrap();
+    fs::write(w.dir.join("configbeforePeace-rs.txt"), "").unwrap();
+    w.app(|a| a.open_setup(2));
+    let off = |w: &Window, id: u16| win::style(w.part(Kind::Setup, id)) & WS_DISABLED.0 != 0;
+    assert!(off(&w, DROP_SETTINGS) && off(&w, DROP_FILES) && !off(&w, REMOVE));
+    w.app(|a| for id in [DROP_SETTINGS, DROP_FILES] { a.panels[0].check_on(id, true); });
+    w.answer(&["yes"]);
+    w.press(Kind::Setup, REMOVE);
+    assert!(!w.dir.join("peace-rs.exe").exists() && w.dir.join("Rock.peace").exists() && w.dir.join("peace.ini").exists());
+    assert_eq!(w.read("config.txt"), "Include: peace.txt\r\n");
+    close_window(&w, Kind::Setup, REMOVE);
+}
+
+#[test]
+fn the_setup_keeps_copies_and_changes_settings() {
+    use crate::window::setup::setup_id::*;
+    let w = Window::open("setup pages");
+    let copy = w.dir.join("kept");
+    w.app(|a| a.open_setup(3));
+    w.answer(&[copy.to_str().unwrap(), "yes"]);
+    w.press(Kind::Setup, CHOOSE);
+    assert_eq!(win::text(w.part(Kind::Setup, FOLDER + 1000)), copy.to_str().unwrap());
+    w.press(Kind::Setup, BACK_UP);
+    assert!(copy.join("Rock.peace").exists() && copy.join("peace.ini").exists());
+    fs::remove_file(w.dir.join("Rock.peace")).unwrap();
+    w.press(Kind::Setup, COPY_BACK);
+    w.answer(&["yes"]);
+    w.press(Kind::Setup, RESTORE);
+    assert!(w.dir.join("Rock.peace").exists());
+    for id in [SIMPLE, LARGE, PICTURES] { w.press(Kind::Setup, id); }
+    w.pick(Kind::Setup, LANGUAGE, crate::lang::LANGUAGES.iter().position(|l| l.0 == "German").unwrap());
+    w.choose_in(Kind::Setup, LANGUAGE);
+    let ini = w.read("peace.ini");
+    for line in ["Program Mode=1", "Show Program Mode=0", "dB Slider Height=450", "Configurations Height=300", "Graphic Sliders=1", "Language=German"] { assert!(ini.contains(line), "{line}: {ini}"); }
+    w.press(Kind::Setup, MEDIUM);
+    assert!(w.read("peace.ini").contains("dB Slider Height=300"));
+    fs::remove_file(w.dir.join("Vocal.peace")).unwrap();
+    click_line(&w, Kind::Setup, MORE, "Vocal");
+    w.press(Kind::Setup, ADD);
+    assert!(w.dir.join("Vocal.peace").exists());
+    close_window(&w, Kind::Setup, ADD);
+}
+
+#[test]
+fn a_second_start_finds_the_first() {
+    use crate::{start::Show, window::{mark, tell_marked}};
+    let w = Window::open("second start");
+    let name = windows::core::w!("PeaceRsTest");
+    assert!(!tell_marked(name, "Classic", Show::Stay));
+    mark(w.h, name);
+    assert!(tell_marked(name, "Classic", Show::Stay));
+    assert_eq!(w.app(|a| a.state.selected.clone()), "Classic");
+    w.answer(&[]);
+    assert!(tell_marked(name, "", Show::Quit));
+    assert!(with(w.h, |_| ()).is_none(), "still open");
+}
+
+#[test]
+fn the_setup_has_room_in_every_language() {
+    use crate::window::{setup::setup_id::*, tabs};
+    let w = Window::open("setup room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    fs::write(w.dir.join("Peace.exe"), "").unwrap();
+    for (language, _) in crate::lang::LANGUAGES {
+        for page in 1..=6 {
+            w.app(|a| { a.texts = crate::lang::Texts::new(language); a.open_setup(page); });
+            assert_eq!(win::text(w.part(Kind::Setup, tabs::TITLES + 1)), if language.starts_with("Russian") { "Установка" } else { "Install" });
+            tight.extend(tight_texts(win::parent(w.part(Kind::Setup, INSTALL)), &fonts).into_iter().map(|t| format!("{language} {page}: {t}")));
+            w.app(|a| { a.close_panel(Kind::Setup); a.quit = false; });
+        }
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}

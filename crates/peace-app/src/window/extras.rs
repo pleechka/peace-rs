@@ -5,7 +5,7 @@ use peace_core::export::{self, Format};
 use windows::Win32::UI::Controls::Dialogs::GetSaveFileNameW;
 
 /// Name and content of every configuration that comes with Peace.
-const PREDEFINED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/configurations.rs"));
+pub(super) const PREDEFINED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/configurations.rs"));
 
 /// Controls of these windows.
 pub mod extra_id {
@@ -43,7 +43,7 @@ impl App {
         });
     }
 
-    fn add_predefined(&mut self, i: usize) {
+    pub(super) fn add_predefined(&mut self, i: usize) {
         self.close_panel(Kind::Predefined);
         let Some((name, data)) = PREDEFINED.get(i) else { return };
         let path = self.state.store.path(name);

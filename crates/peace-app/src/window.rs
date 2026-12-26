@@ -47,6 +47,7 @@ pub mod meters;
 pub mod midi;
 pub mod notes;
 pub mod settings;
+pub mod setup;
 pub mod translate;
 pub mod tray;
 pub mod volume;
@@ -139,6 +140,8 @@ pub struct App {
     pub automation: automation::Watching,
     pub muting: meters::Muting,
     pub midi: midi::Midi,
+    /// What the setup installs instead of itself, for tests.
+    pub setup_from: Option<PathBuf>,
     /// Whether the open message is the one about the hearing test, not the one about the equalization.
     about_test: bool,
     /// Nothing may be heard, as in measurements and tests.
@@ -181,7 +184,7 @@ pub struct App {
     /// Sent by the taskbar when it was started again.
     taskbar_message: u32,
     problem: Option<String>,
-    quit: bool,
+    pub quit: bool,
     measure: Option<(Duration, PathBuf, Vec<f64>)>,
     /// Tests answer questions beforehand; a window nobody sees must not wait.
     pub answers: Option<Vec<String>>,
@@ -354,7 +357,7 @@ impl App {
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), muting: Default::default(), midi: Default::default(), about_test: false, quiet: options.demo || options.fps == 0.0,
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), muting: Default::default(), midi: Default::default(), setup_from: None, about_test: false, quiet: options.demo || options.fps == 0.0,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -1489,6 +1492,7 @@ impl App {
         match data[0] {
             1 => self.reveal(),
             2 => self.hide(),
+            3 => self.close(),
             _ => {}
         }
         true
@@ -1757,6 +1761,7 @@ impl App {
 
     /// What only the running program does, not the windows of the tests.
     fn go_live(&mut self) {
+        if self.state.store.live { mark(self.hwnd, LIVE); }
         self.hotkeys.live = true;
         self.hotkeys.take(self.hwnd);
         if self.tray_active() { self.show_tray(); }
@@ -1913,19 +1918,28 @@ impl App {
 }
 
 /// Marks the window that works on the real settings, not on a copy of them.
-const LIVE: PCWSTR = w!("PeaceRsLive");
+pub const LIVE: PCWSTR = w!("PeaceRsLive");
+
+/// Lets a second start find this window.
+pub fn mark(hwnd: HWND, name: PCWSTR) {
+    // SAFETY: a window of this thread and a constant name. Windows forgets the mark together with the window.
+    unsafe { let _ = SetPropW(hwnd, name, Some(HANDLE(1 as _))); }
+}
+
 /// The number of our WM_COPYDATA messages: what to do with the window, then the name of a configuration.
 const REQUEST: usize = 0x5045_4143;
 
 /// Passes the wish of a second start on. False when no other peace-rs works on the real settings.
-pub fn tell_running(preset: &str, show: Show) -> bool {
+pub fn tell_running(preset: &str, show: Show) -> bool { tell_marked(LIVE, preset, show) }
+
+pub fn tell_marked(mark: PCWSTR, preset: &str, show: Show) -> bool {
     // SAFETY: plain window calls; the data outlives the call that sends it.
     unsafe {
         let mut before = None;
         loop {
             let Ok(h) = FindWindowExW(None, before, CLASS, None) else { return false };
             before = Some(h);
-            if GetPropW(h, LIVE).is_invalid() { continue; }
+            if GetPropW(h, mark).is_invalid() { continue; }
             let mut process = 0;
             GetWindowThreadProcessId(h, Some(&mut process));
             // The other program may take the foreground only if this one lets it.

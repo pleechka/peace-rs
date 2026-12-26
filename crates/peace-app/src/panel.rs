@@ -41,10 +41,10 @@ const PARTS: [u16; 4] = [10000, 20000, 30000, 40000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult, Automation, Set, AboutGain, Meters, ForceMute, Midi, MidiOptions }
+pub enum Kind { Effects = 1, Routing, Surround, Upmix, EffectSettings, Commands, Predefined, Shortcut, Export, TrayVolume, Volume, Balance, Hotkey, Save, Settings, SliderKeys, Look, Themes, Mode, Updated, NotInstalled, NewVersion, Slider, Translate, Graph, GraphSettings, GraphSelect, GraphSave, AutoEq, Import, Introduction, Hearing, UseResult, Automation, Set, AboutGain, Meters, ForceMute, Midi, MidiOptions, Setup }
 
 impl Kind {
-    const ALL: [Kind; 40] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult, Kind::Automation, Kind::Set, Kind::AboutGain, Kind::Meters, Kind::ForceMute, Kind::Midi, Kind::MidiOptions];
+    const ALL: [Kind; 41] = [Kind::Effects, Kind::Routing, Kind::Surround, Kind::Upmix, Kind::EffectSettings, Kind::Commands, Kind::Predefined, Kind::Shortcut, Kind::Export, Kind::TrayVolume, Kind::Volume, Kind::Balance, Kind::Hotkey, Kind::Save, Kind::Settings, Kind::SliderKeys, Kind::Look, Kind::Themes, Kind::Mode, Kind::Updated, Kind::NotInstalled, Kind::NewVersion, Kind::Slider, Kind::Translate, Kind::Graph, Kind::GraphSettings, Kind::GraphSelect, Kind::GraphSave, Kind::AutoEq, Kind::Import, Kind::Introduction, Kind::Hearing, Kind::UseResult, Kind::Automation, Kind::Set, Kind::AboutGain, Kind::Meters, Kind::ForceMute, Kind::Midi, Kind::MidiOptions, Kind::Setup];
     pub fn from(n: usize) -> Option<Kind> {
         Self::ALL.into_iter().find(|k| *k as usize == n)
     }
@@ -54,7 +54,7 @@ impl Kind {
             Kind::Effects => "Effects", Kind::Routing => "Routing", Kind::Surround => "Surround", Kind::Upmix => "Upmix", Kind::EffectSettings => "Effects Settings",
             Kind::Commands => "Commands", Kind::Shortcut => "Shortcut", Kind::Export => "Export", Kind::Hotkey => "Hotkey", Kind::Save | Kind::Set => "Save", Kind::Automation => "Automation", Kind::Settings => "Settings", Kind::SliderKeys => "Sliders Keys Settings", Kind::Look => "Skins Settings", Kind::Themes => "Themes Settings",
             Kind::Translate => "Translation", Kind::Import => "Import", Kind::Hearing => "Test", Kind::UseResult => "Use", Kind::Graph => "Graph", Kind::GraphSettings => "Graph Settings", Kind::Meters => "Peak Meters", Kind::Midi => "Midi", Kind::MidiOptions => "Midi Settings",
-            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain | Kind::ForceMute => "",
+            Kind::Predefined | Kind::TrayVolume | Kind::Volume | Kind::Balance | Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::Slider | Kind::GraphSelect | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain | Kind::ForceMute | Kind::Setup => "",
         }
     }
     /// All windows whose place is remembered.
@@ -62,7 +62,7 @@ impl Kind {
     /// Disappears when something else is clicked.
     fn popup(self) -> bool { matches!(self, Kind::Predefined | Kind::TrayVolume | Kind::Slider | Kind::GraphSelect) }
     /// Appears beside the mouse instead of in the middle.
-    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain | Kind::ForceMute) }
+    pub fn at_mouse(self) -> bool { self.name().is_empty() && !matches!(self, Kind::Mode | Kind::Updated | Kind::NotInstalled | Kind::NewVersion | Kind::GraphSave | Kind::AutoEq | Kind::Introduction | Kind::AboutGain | Kind::ForceMute | Kind::Setup) }
     /// Stays above all programs, whatever happens to the main window.
     pub fn floating(self) -> bool { matches!(self, Kind::TrayVolume | Kind::Volume | Kind::Balance) }
     /// The smallest inner size of a window whose size can be changed.
@@ -116,7 +116,7 @@ impl Panel {
             Kind::Volume => WS_POPUP | WS_THICKFRAME,
             k => WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | if k.smallest().is_some() { WS_THICKFRAME | WS_CLIPCHILDREN } else { WINDOW_STYLE(0) },
         };
-        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if matches!(s.kind, Kind::Mode | Kind::Hearing) { (WS_EX_APPWINDOW, Some(owner)) } else if matches!(s.kind, Kind::Meters | Kind::ForceMute) { (WS_EX_TOPMOST, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
+        let (ex, above) = if s.kind.floating() { (WS_EX_TOPMOST | WS_EX_TOOLWINDOW, None) } else if matches!(s.kind, Kind::Mode | Kind::Hearing | Kind::Setup) { (WS_EX_APPWINDOW, Some(owner)) } else if matches!(s.kind, Kind::Meters | Kind::ForceMute) { (WS_EX_TOPMOST, Some(owner)) } else { (WINDOW_EX_STYLE(0), Some(owner)) };
         let (_, _, fw, fh) = win::frame(style, ex);
         let (w, h) = (s.size.0 + fw, s.size.1 + fh);
         let around = win::window_rect(owner);
@@ -315,8 +315,9 @@ impl Panel {
         self.shown.borrow_mut().insert(id, new);
     }
     /// An icon that can be clicked.
-    pub fn icon(&self, id: u16, (x, y): (i32, i32), icon: Icon) {
-        let h = self.add(id, win::STATIC, (x, y, 24, 24), 0x103, 0, Font::Normal, "", "");
+    pub fn icon(&self, id: u16, at: (i32, i32), icon: Icon) { self.big_icon(id, at, 24, icon); }
+    pub fn big_icon(&self, id: u16, (x, y): (i32, i32), size: i32, icon: Icon) {
+        let h = self.add(id, win::STATIC, (x, y, size, size), 0x103, 0, Font::Normal, "", "");
         win::send(h, STM_SETICON, icon.0.0 as usize, 0);
         self.icons.borrow_mut().push(icon);
     }

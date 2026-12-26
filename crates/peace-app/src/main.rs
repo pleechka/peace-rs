@@ -43,6 +43,7 @@ const FPS: f32 = 60.0;
 /// `--fps <n>` changes how often the level bars may move.
 /// `--demo` moves the level bars without sound.
 /// `--measure <seconds> <file>` writes how smoothly the window ran and exits.
+/// `--setup` or a name with "setup" in it opens the setup, `--setup uninstall` its second page.
 /// Everything else is read like Peace does: `"Configuration" "start" "hide"`.
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -61,9 +62,10 @@ fn main() {
             _ => others.push(a.to_string_lossy().into_owned()),
         }
     }
+    let program = std::env::current_exe().unwrap_or_default();
+    if let Some(page) = window::setup::wanted(&program, &others) { return window::setup::run(options, page); }
     let folder = options.dir.clone();
     if start::Request::new(&others).act(&mut options) && window::run(options) {
-        let Ok(program) = std::env::current_exe() else { return };
         let mut again = std::process::Command::new(program);
         if let Some(f) = folder { again.arg("--config-dir").arg(f); }
         let _ = again.spawn();

@@ -12,7 +12,9 @@ fn main() {
     let mut path = windres.parent().map(|p| p.as_os_str().to_owned()).unwrap_or_default();
     path.push(";");
     path.push(env::var_os("PATH").unwrap_or_default());
-    let done = Command::new(&windres).env("PATH", path).args(["resources.rc", "-O", "coff", "-o"]).arg(&out).status();
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let done = Command::new(&windres).env("PATH", path).arg(format!("-DNUMBERS={},0", version.replace('.', ","))).arg(format!("-DVERSION=\\\"{version}\\\""))
+        .args(["resources.rc", "-O", "coff", "-o"]).arg(&out).status();
     match done {
         Ok(s) if s.success() => println!("cargo:rustc-link-arg={}", out.display()),
         other => panic!("windres (part of MinGW-w64) is needed for the icon and the manifest: {other:?}"),

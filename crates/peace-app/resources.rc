@@ -1,2 +1,26 @@
 1 ICON "assets/icons/iconred.ico"
 1 24 "peace-rs.manifest"
+/* The numbers come from Cargo.toml, see build.rs. */
+1 VERSIONINFO
+FILEVERSION NUMBERS
+PRODUCTVERSION NUMBERS
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Peace-rs, an equalizer window for Equalizer APO"
+      VALUE "ProductName", "Peace-rs"
+      VALUE "FileVersion", VERSION
+      VALUE "ProductVersion", VERSION
+      VALUE "OriginalFilename", "peace-rs.exe"
+      VALUE "CompanyName", "github.com/pleechka/peace-rs"
+      VALUE "LegalCopyright", "GPL-2.0. Based on Peace by P.E. Verbeek."
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

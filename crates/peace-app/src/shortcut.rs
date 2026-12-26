@@ -26,8 +26,10 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
 }
 
 impl Shortcut<'_> {
-    pub fn save(&self, file: &Path) -> Result<()> {
-        let program = std::env::current_exe()?;
+    pub fn save(&self, file: &Path) -> Result<()> { self.save_to(&std::env::current_exe()?, file) }
+
+    /// The same for another program.
+    pub fn save_to(&self, program: &Path, file: &Path) -> Result<()> {
         // SAFETY: plain COM calls; the strings outlive them.
         unsafe {
             // Does nothing when the thread uses COM already.
