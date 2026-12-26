@@ -58,15 +58,15 @@ peace-rs isn't just Peace in another programming language. It started that way: 
 
 | | Peace 1.7.0.12 | peace-rs |
 |---|---:|---:|
-| Meter updates per second | 18 | **58** |
-| Typical gap between two updates | 44 ms | **17 ms** |
-| Longest gap | 656 ms | **68 ms** |
+| Window while `config.txt` is locked | waits up to 3 s | **keeps running** |
 | CPU while the meter moves (one core) | 4.7–16.9 % | **0.6–1.6 %** |
-| CPU while minimised | not measured | **0 %** |
+| Meter updates per second | 18 | **58** |
+| Longest gap between two updates | 656 ms | **68 ms** |
+| Typical gap | 44 ms | **17 ms** |
 | Memory (working set) | 46 MB | **23–40 MB** |
 | Size of the program | 26.4 MB | **5 MB**, plus 8.5 MB for themes and headphones |
 | Start, until everything is drawn | not measured | **0.2 s** |
-| Window while `config.txt` is locked | waits up to 3 s | **keeps running** |
+| CPU while minimised | not measured | **0 %** |
 
 <details>
 <summary>How these numbers were measured</summary>
@@ -79,29 +79,30 @@ All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was mea
 
 | | Peace | peace-rs |
 |---|:---:|:---:|
-| Main window, long preset list, small view | ✅ | ✅ |
+| **Finds the reason when nothing changes** | – | ✅ |
+| **Setup brings Equalizer APO** | – | ✅ |
+| **Dark look that follows Windows** | – | ✅ |
+| **Complete Russian translation** | about two thirds | ✅ |
 | Your existing presets and settings | ✅ | ✅ |
 | Up to 31 sliders, all 18 filter types, graphic EQ mode | ✅ | ✅ |
-| Speakers: add, change, copy, switch off, Copy command | ✅ | ✅ |
-| Pre amplifying, delay, choice of device | ✅ | ✅ |
-| Level meter, Windows volume, clipping prevention, taskbar meter | ✅ | ✅ |
-| Save, rename, delete, tray icon | ✅ | ✅ |
-| Import of Equalizer APO, AutoEq, REW and Audacity files, plugins and configurations | ✅ | ✅ |
 | AutoEQ browser with about 9000 headphones | ✅ | ✅ |
-| 15 languages | ✅ | ✅ |
-| Graph window with measurements and overlays | ✅ | ✅ |
+| Pre amplifying, delay, choice of device | ✅ | ✅ |
+| Save, rename, delete, tray icon | ✅ | ✅ |
+| Main window, long preset list, small view | ✅ | ✅ |
+| Level meter, Windows volume, clipping prevention, taskbar meter | ✅ | ✅ |
 | Effects, surround, upmix, mid/side | ✅ | ✅ |
-| Extra Equalizer APO commands | ✅ | ✅ |
-| Hotkeys, shortcuts, start with Windows | ✅ | ✅ |
 | Automation by device or program, several configurations at once | ✅ | ✅ |
-| Test tones and hearing test | ✅ | ✅ |
-| MIDI controllers | ✅ | ✅ not yet tried with a real one |
-| Settings, simple interface, export | ✅ | ✅ |
-| Themes | ✅ | ✅ without the two *Retro-Modern* ones, see below |
+| Hotkeys, shortcuts, start with Windows | ✅ | ✅ |
+| Import of Equalizer APO, AutoEq, REW and Audacity files, plugins and configurations | ✅ | ✅ |
+| Speakers: add, change, copy, switch off, Copy command | ✅ | ✅ |
+| Graph window with measurements and overlays | ✅ | ✅ |
 | Setup | ✅ | ✅ no administrator rights needed |
-| Setup brings Equalizer APO | – | ✅ |
-| Finds the reason when nothing changes | – | ✅ |
-| Dark look that follows Windows | – | ✅ |
+| 15 languages | ✅ | ✅ |
+| Settings, simple interface, export | ✅ | ✅ |
+| Test tones and hearing test | ✅ | ✅ |
+| Extra Equalizer APO commands | ✅ | ✅ |
+| Themes | ✅ | ✅ without the two *Retro-Modern* ones, see below |
+| MIDI controllers | ✅ | ✅ not yet tried with a real one |
 
 ### Things that behave differently
 
