@@ -29,7 +29,7 @@ fn reproduces_the_files_of_a_real_installation() {
     assert_eq!(preset::write(&c), saved);
 }
 
-/// Expected output made from the original source by tools/oracle.py.
+/// Expected output made from the original source, see examples/oracle.
 #[test]
 fn output_equals_the_original_code() {
     let all = presets("golden");

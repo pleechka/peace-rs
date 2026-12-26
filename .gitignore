@@ -2,4 +2,3 @@
 /reference
 # The developer's own Peace files; tests that need them are skipped without them.
 /crates/peace-core/tests/fixtures/local
-__pycache__/

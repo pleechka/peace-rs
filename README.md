@@ -164,22 +164,23 @@ flowchart LR
 |---|---|
 | [`crates/peace-core`](crates/peace-core) | Presets, all the maths, and the text for Equalizer APO. No window code and no dependencies |
 | [`crates/peace-app`](crates/peace-app) | The windows, sound level, files, tray and the setup |
-| [`tools/oracle.py`](tools/oracle.py) | Compares peace-rs with the original source |
+| [`examples/oracle`](crates/peace-core/examples/oracle) | Compares peace-rs with the original source |
 
 The first version drew its own interface with OpenGL. It was smooth, but it needed 12–14 % of a core and 84 MB just to show a meter. Using the same Windows controls as Peace turned out to be both closer to the original and far lighter.
 
 ## How it is tested
 
-- **Same output.** `tools/oracle.py` translates functions from Peace's own source to Python and compares the results: 2,000 random presets, 202,850 lines, no difference.
+- **Same output.** `oracle` contains a small AutoIt interpreter. It runs the functions from Peace's own source and compares the results: 2,000 random presets, 198,199 lines, no difference.
 - **Same window.** The position and size of all 152 visible controls were read from a running Peace. A test checks every one of them, except the donation link and its pictures.
 - **Real use.** Tests open the actual window, click its buttons, type into its fields and look at the files afterwards. One of them does 1,500 random things in a row and checks after each that the window still shows the truth.
-- **Your files.** Opening and closing writes nothing, editing never touches the preset file, and saving over an existing preset always asks first.
+- **Your files.** Opening and closing writes nothing as long as Equalizer APO already has what the window shows, editing never touches the preset file, and saving over an existing preset always asks first.
 
 ```
 cargo test --workspace
+cargo run --release -p peace-core --example oracle
 ```
 
-`oracle.py` needs `Peace17012.au3` from the [Peace downloads](https://sourceforge.net/projects/peace-equalizer-apo-extension/files/) in `reference/au3/`.
+`oracle` needs `Peace17012.au3` from the [Peace downloads](https://sourceforge.net/projects/peace-equalizer-apo-extension/files/) in `reference/au3/`.
 
 ## Helping out
 
