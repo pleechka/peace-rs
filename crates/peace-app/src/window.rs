@@ -44,6 +44,7 @@ pub mod automation;
 pub mod tabs;
 pub mod look;
 pub mod meters;
+pub mod midi;
 pub mod notes;
 pub mod settings;
 pub mod translate;
@@ -80,6 +81,7 @@ const OSD_TIMER: usize = 7;
 const DAY_TIMER: usize = 8;
 const AUTOMATION_TIMER: usize = 9;
 const BLINK_TIMER: usize = 10;
+const MIDI_TIMER: usize = 11;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -136,6 +138,7 @@ pub struct App {
     pub hearing: Option<Box<hearing::Hearing>>,
     pub automation: automation::Watching,
     pub muting: meters::Muting,
+    pub midi: midi::Midi,
     /// Whether the open message is the one about the hearing test, not the one about the equalization.
     about_test: bool,
     /// Nothing may be heard, as in measurements and tests.
@@ -147,7 +150,7 @@ pub struct App {
     /// The slider the arrow buttons move.
     pub selected_band: Option<usize>,
     popup_band: usize,
-    volume: Option<(u32, bool)>,
+    pub volume: Option<(u32, bool)>,
     dragging: bool,
     anticlip: bool,
     taskbar: Option<ITaskbarList3>,
@@ -301,6 +304,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             return LRESULT(skin::look().brush(color).0 as isize);
         }
     }
+    if msg == windows::Win32::Media::MM_MIM_DATA {
+        let data = midi::waiting(h, (w.0, l.0));
+        with(h, |app| app.midi_data(&data));
+        after(h);
+        return LRESULT(0);
+    }
     if let Some(r) = skin::message(h, msg, w, l, 0..0, layout::flat) { return r; }
     let done = with(h, |app| app.message(msg, w.0, l.0)).flatten();
     after(h);
@@ -344,7 +353,7 @@ impl App {
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
             hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
-            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), muting: Default::default(), about_test: false, quiet: options.demo || options.fps == 0.0,
+            sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), muting: Default::default(), midi: Default::default(), about_test: false, quiet: options.demo || options.fps == 0.0,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
             graph: Default::default(), tray: None, hotkeys: Hotkeys::default(), key_slider: None, key_preset: String::new(), save_icon: 0, osd: None, color_shown: tray::COLORS[0], icons: Vec::new(), restart: false,
@@ -607,7 +616,7 @@ impl App {
             id::SPEAKER_TOGGLE => "speakertoggle", id::SPEAKER_ADD => "speakeradd", id::SPEAKER_CHANGE => "speakerchange", id::SPEAKER_REMOVE => "speakerremove",
             id::SPEAKER_COPY => "speakercopy", id::SPEAKER_PASTE => "speakerpaste", id::EFFECTS_ON | id::COMMANDS_ON => "changed", id::GRAPH => "graphshow", id::TEST => "headphones",
             id::MORE => "plus", id::LESS => "minus", id::NO_PEAK | id::NOT_FORCED => "nopeak", id::PEAK | id::FORCED => "peak", id::MAIN_SPEAKER => "mainspeaker", id::MAIN_MUTED => "mainspeakermuted",
-            id::AUTOMATION => self.automation_picture(), id::MIDI => "midioff",
+            id::AUTOMATION => self.automation_picture(), id::MIDI => self.midi_picture(),
             id::WIDE_LIST => if self.wide_list { "shortlist" } else { "largelist" },
             id::SMALL => if self.small { "maximize" } else { "minimize" },
             id::TRAY if self.small => "totray",
@@ -933,6 +942,8 @@ impl App {
             WM_COPYDATA => return Some(self.request(l) as isize),
             WM_TIMER if w == DAY_TIMER => self.day_passes(),
             WM_TIMER if w == BLINK_TIMER => self.blink(),
+            WM_TIMER if w == MIDI_TIMER => self.find_midi(),
+            WM_DEVICECHANGE => { self.devices_plugged(); return None; }
             WM_TIMER if w == AUTOMATION_TIMER => self.automation_step(),
             WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
             WM_TIMER if matches!(w, VOLUME_TIMER | BALANCE_TIMER | OSD_TIMER) => self.small_window_ends(w),
@@ -1294,15 +1305,9 @@ impl App {
             } else if control == id::AUTOMATION {
                 self.open_automation();
             } else if control == id::MIDI {
-                self.not_ported(control);
+                self.open_midi();
             },
         }
-    }
-
-    fn not_ported(&mut self, control: u16) {
-        let _ = control;
-        let text = self.texts.own("This part of Peace has not been ported yet.", "Эта часть Peace ещё не перенесена.");
-        self.tell(text);
     }
 
     fn chosen_speakers(&self) -> Vec<usize> {
@@ -1759,6 +1764,7 @@ impl App {
         self.install_configurations();
         if self.state.store.live { let _ = self.keep_copies(); }
         self.listen();
+        self.start_midi();
         // The commands were taken away at the end.
         if self.state.settings.number("General", "Empty on Leave", 0.0) == 1.0 { self.state.send(); }
     }

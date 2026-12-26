@@ -181,6 +181,9 @@ impl Link {
         }
     }
 
+    /// The next movement of an endless knob starts anew.
+    pub fn forget(&mut self) { self.last = None; }
+
     pub fn feature<'a>(&self, all: &'a [Feature]) -> Option<&'a Feature> { all.iter().find(|f| (f.kind, f.sub) == (self.kind, self.sub)) }
 
     fn target(&self) -> Option<Target> {
@@ -208,7 +211,7 @@ impl Link {
     pub fn act(&mut self, m: &Message, dial: bool) -> Option<Action> {
         let dial = dial && m.kind == PROGRAM;
         if self.disabled || self.message != m.kind || !(self.any_channel || self.channel == m.channel) || !(dial || self.number == m.number) { return None; }
-        let (value, range) = (if dial { m.number - 1 } else { m.value }, (self.low, self.high));
+        let (value, range) = (if dial { m.number - 1 } else { m.value }, (self.low.min(self.high), self.low.max(self.high)));
         if let (Some(target), true) = (self.target(), self.kind < 100) {
             return Some(Action::Value(target, if self.delta {
                 Change::By(turned(self.last.replace(value)?, value) as f64 * self.step)
@@ -337,6 +340,9 @@ mod tests {
         assert_eq!(value(f.act(&knob(0), false)), 1.0);
         f.low = 0.0;
         assert!(value(f.act(&knob(0), false)).is_finite());
+        // The other way round.
+        (volume.low, volume.high) = (100.0, 0.0);
+        assert_eq!(volume.act(&knob(127), false), Some(Action::Value(Target::Volume, Change::To(0.0), (0.0, 100.0))));
         // Two positions on one side and four on the other.
         let mut p = Link { positions: true, mid: 0.0, lower: 2.0, higher: 4.0, ..link(1, 0) };
         assert_eq!([0, 20, 33, 63, 64, 79, 95, 127].map(|v| value(p.act(&knob(v), false))), [-30.0, -15.0, -15.0, 0.0, 0.0, 7.5, 15.0, 30.0]);

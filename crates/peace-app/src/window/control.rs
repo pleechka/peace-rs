@@ -102,7 +102,7 @@ impl App {
     }
 
     /// The configuration with this number.
-    fn numbered(&self, number: isize) -> Option<String> {
+    pub(super) fn numbered(&self, number: isize) -> Option<String> {
         if number <= 0 { return None; }
         self.state.presets.iter().find(|p| self.state.store.number(p) == number).cloned()
     }

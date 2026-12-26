@@ -2793,3 +2793,254 @@ fn the_level_windows_have_room_in_every_language() {
     }
     assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
 }
+
+impl Window {
+    /// Sends something as a MIDI device would.
+    fn midi(&self, kind: u8, number: u8, value: u8) {
+        win::post(self.h, windows::Win32::Media::MM_MIM_DATA, 0, (kind as u32 | (number as u32) << 8 | (value as u32) << 16) as isize);
+        let mut m = MSG::default();
+        // SAFETY: a message of this thread.
+        unsafe { while PeekMessageW(&mut m, None, windows::Win32::Media::MM_MIM_DATA, windows::Win32::Media::MM_MIM_DATA, PM_REMOVE).as_bool() { DispatchMessageW(&m); } }
+        self.pump();
+    }
+    fn link(&self) -> peace_core::midi::Link { self.app(|a| a.midi.settings.links.last().unwrap().clone()) }
+}
+
+#[test]
+fn midi_knobs_are_linked_and_turned() {
+    use crate::window::midi::midi_id::*;
+    use peace_core::midi::{CONTROL, NOTE};
+    let mut w = Window::open("midi");
+    w.answer(&[]);
+    w.click(id::MIDI);
+    let on = |w: &Window, id: u16| win::style(w.part(Kind::Midi, id)) & WS_DISABLED.0 == 0;
+    let seen = |w: &Window, id: u16| win::style(w.part(Kind::Midi, id)) & WS_VISIBLE.0 != 0;
+    assert_eq!([DETECT, KNOBS, LINKS, LOW, REMOVE].map(|i| on(&w, i)), [false; 5]);
+    // Nothing happens while it is off.
+    w.midi(CONTROL, 7, 100);
+    assert_eq!(win::text(w.part(Kind::Midi, DATA)), "");
+    let window = win::parent(w.part(Kind::Midi, OFF));
+    win::send(window, WM_COMMAND, OFF as usize, 0);
+    w.pump();
+    assert!(on(&w, DETECT) && seen(&w, ON) && !seen(&w, OFF));
+
+    // A knob for the gain of the second slider.
+    let feature = |w: &Window, list: u16, text: &str| {
+        let h = w.part(Kind::Midi, list);
+        let i = win::send_text(h, CB_FINDSTRINGEXACT, usize::MAX, text);
+        assert!(i >= 0, "no {text}");
+        w.pick(Kind::Midi, list, i as usize);
+    };
+    feature(&w, KNOBS, "Gain 2");
+    w.press(Kind::Midi, DETECT);
+    assert_eq!(win::text(w.part(Kind::Midi, DETECT)), "Stop detecting");
+    w.midi(CONTROL, 21, 64);
+    assert_eq!(win::text(w.part(Kind::Midi, DATA)), "176 1 21 64");
+    assert_eq!(lines_of(&w, Kind::Midi, LINKS), ["Gain 2 - Controller 21, channel 1, minimum -30 maximum 30"]);
+    assert_eq!([LOW, HIGH, STEP, DELTA, POSITIONS, MID, PRESET, ANY_CHANNEL, DISABLE].map(|i| on(&w, i)), [true, true, false, true, true, false, false, true, true]);
+    // It rests for a moment, so that the same movement changes nothing yet.
+    let gain = |w: &Window| w.app(|a| a.state.speaker().bands[1].gain);
+    let before = gain(&w);
+    w.midi(CONTROL, 21, 127);
+    assert_eq!(gain(&w), before);
+    w.app(|a| a.state.settings.set("Midi", "Detection Cool Down Delay", "0"));
+    let rest = |w: &Window| { w.press(Kind::Midi, DETECT); w.midi(CONTROL, 99, 1); w.press(Kind::Midi, REMOVE); };
+    rest(&w);
+    click_line(&w, Kind::Midi, LINKS, "Gain 2 - Controller 21, channel 1, minimum -30 maximum 30");
+    let set = |w: &Window, id: u16, text: &str| {
+        let h = w.part(Kind::Midi, id);
+        win::set_text(h, text);
+        win::send(win::parent(h), WM_COMMAND, id as usize | (EN_KILLFOCUS as usize) << 16, h.0 as isize);
+        w.pump();
+    };
+    set(&w, LOW, "-12");
+    set(&w, HIGH, "99");
+    assert_eq!((w.link().low, w.link().high), (-12.0, 30.0));
+    set(&w, HIGH, "12");
+    w.midi(CONTROL, 21, 127);
+    assert_eq!((gain(&w), w.text(band(1, id::GAIN)).as_str()), (12.0, "12"));
+    assert_eq!(w.app(|a| a.osd.as_ref().unwrap().text()), "Gain 02: 12 dB\n");
+    w.midi(CONTROL, 21, 0);
+    assert_eq!(gain(&w), -12.0);
+    // Another channel does not count until it is told to.
+    w.midi(CONTROL | 3, 21, 127);
+    assert_eq!(gain(&w), -12.0);
+    w.press(Kind::Midi, ANY_CHANNEL);
+    w.midi(CONTROL | 3, 21, 127);
+    assert_eq!(gain(&w), 12.0);
+    w.press(Kind::Midi, POSITIONS);
+    assert!(on(&w, MID) && on(&w, LOWER) && on(&w, HIGHER));
+    set(&w, LOWER, "0");
+    assert_eq!(w.link().lower, 1.0);
+    w.press(Kind::Midi, DELTA);
+    assert!(on(&w, STEP) && !on(&w, MID) && !on(&w, POSITIONS));
+    set(&w, STEP, "2");
+    for v in [10, 11, 9] { w.midi(CONTROL, 21, v); }
+    assert_eq!(gain(&w), 8.0, "2 up at the limit, then 4 down");
+    w.press(Kind::Midi, DISABLE);
+    w.midi(CONTROL, 21, 1);
+    assert_eq!(gain(&w), 8.0);
+    assert_eq!(lines_of(&w, Kind::Midi, LINKS), ["*Disabled: Gain 2 - Controller 21, channel 1 ignored, minimum -12 maximum 12 delta step 2"]);
+    assert!(seen(&w, ENABLE) && !seen(&w, DISABLE));
+
+    // A key for a step.
+    w.press(Kind::Midi, STEPWISE);
+    assert!(seen(&w, KEYS) && !seen(&w, KNOBS));
+    feature(&w, KEYS, "Main volume up");
+    w.press(Kind::Midi, DETECT);
+    w.midi(NOTE, 61, 90);
+    assert_eq!(lines_of(&w, Kind::Midi, LINKS)[1], "Main volume up - Note C# 5, channel 1, maximum 100 step 1");
+    win::send(w.h, crate::audio::VOLUME, 40, 0);
+    for _ in 0..3 { w.midi(NOTE, 61, 90); w.midi(NOTE, 61, 0); }
+    assert_eq!(w.app(|a| a.volume), Some((43, false)));
+    w.close();
+
+    // Everything is there again after the next start.
+    let ini = w.read("midisettings.ini");
+    assert!(ini.contains("Feature Controllers Count=2") && ini.contains("Use Delta=1") && ini.contains("Midi Message=144"), "{ini}");
+    assert!(w.read("peace.ini").contains("Midi On=1"));
+}
+
+#[test]
+fn midi_can_change_everything() {
+    use peace_core::midi::{features, Action, Link, Message, Target, CONTROL};
+    let mut w = Window::open("midi all");
+    win::send(w.h, crate::audio::VOLUME, 40, 0);
+    let all = features(&Limits::default());
+    let message = |value| Message { kind: CONTROL, channel: 1, number: 1, value };
+    for f in &all {
+        for value in [127, 30] {
+            let action = Link::new(f, &message(0)).act(&message(value), false).unwrap();
+            w.app(|a| a.midi_does(action));
+        }
+    }
+    w.pump();
+    w.check("all MIDI features");
+    let does = |w: &Window, kind: u16, sub: u16, value: i32| {
+        let f = all.iter().find(|f| (f.kind, f.sub) == (kind, sub)).unwrap();
+        let action = Link::new(f, &message(0)).act(&message(value), false).unwrap();
+        w.app(|a| { a.osd = None; a.midi_does(action); a.osd.as_ref().map_or(String::new(), |o| o.text()) })
+    };
+    w.app(|a| { if !a.state.on { a.midi_does(Action::Power(Some(true))); } a.state.speaker = 0; });
+    assert_eq!(does(&w, 50, 1, 1), "Equalizer and Effects off\n");
+    assert_eq!(does(&w, 1, 0, 127), "Equalizer and Effects off\nGain 01: 30 dB\n");
+    assert_eq!(does(&w, 50, 2, 1), "Equalizer and Effects on\n");
+    assert_eq!(does(&w, 0, 0, 0), "Main pre amplifying -30 dB\n");
+    assert_eq!(does(&w, 100, 0, 1), "Main pre amplifying -29 dB\n");
+    assert_eq!(does(&w, 21, 0, 127), "Crossfeed 1\n");
+    assert_eq!(does(&w, 121, 1, 1), "Crossfeed 0.95\n");
+    assert_eq!(w.app(|a| a.state.config.effects.crossfeed), 0.975);
+    assert_eq!(does(&w, 122, 1, 1), format!("Bass gain {} dB\n", num::text(w.app(|a| a.state.config.effects.bass_gain))));
+    assert_eq!(does(&w, 23, 1, 127), "Treble frequency 20000 Hz\n");
+    assert_eq!(does(&w, 2, 0, 127), "Frequency 01: 22050 Hz\n");
+    assert_eq!(does(&w, 108, 0, 1), "Filter 01 off\n");
+    assert_eq!(does(&w, 109, 0, 1), "Filter 01 on\n");
+    assert_eq!(does(&w, 51, 0, 127), "Main volume 100%\n");
+    assert_eq!(does(&w, 151, 1, 127), "Main volume 99%\n");
+    assert_eq!(does(&w, 51, 1, 127), "Main volume muted\n");
+    // Balance has a window of its own, unless that is switched off.
+    assert_eq!(does(&w, 20, 0, 127), "");
+    assert_eq!(w.app(|a| a.state.config.effects.stereo_balance), 0.5);
+    w.app(|a| a.state.settings.set("General", "Show Balance Window", "0"));
+    assert_eq!(does(&w, 120, 1, 127), "Balance 0.95\n");
+    // No messages, or only for the hidden window, which it is here.
+    w.app(|a| a.state.settings.set("Midi", "Show OSD", "0"));
+    assert_eq!(does(&w, 51, 0, 0), "");
+    w.app(|a| a.state.settings.set("Midi", "Show OSD", "1"));
+    assert_eq!(does(&w, 51, 0, 0), "Main volume 0%\n");
+
+    // Limits that were typed the wrong way round.
+    let f = all.iter().find(|f| (f.kind, f.sub) == (51, 0)).unwrap();
+    let mut l = Link::new(f, &message(0));
+    (l.low, l.high) = (80.0, 20.0);
+    let action = l.act(&message(127), false).unwrap();
+    assert!(matches!(action, Action::Value(Target::Volume, ..)));
+    w.app(|a| a.midi_does(action));
+    assert_eq!(w.app(|a| a.volume.unwrap().0), 20);
+    // A configuration by its number.
+    w.click(id::SAVE);
+    w.app(|a| { let name = a.state.presets[0].clone(); a.state.store.set_file(&a.state.store.path(&name), "General", "Id", "7"); });
+    w.app(|a| a.midi_does(Action::Preset("7".into())));
+    assert_eq!(w.app(|a| (a.state.selected.clone(), a.state.presets[0].clone())).0, w.app(|a| a.state.presets[0].clone()));
+    w.app(|a| a.midi_does(Action::Preset(String::new())));
+    w.close();
+}
+
+#[test]
+fn midi_files_are_opened_one_after_the_other() {
+    use crate::window::midi::midi_id::*;
+    let mut w = Window::open("midi files");
+    let folder = w.dir.join("knobs");
+    fs::create_dir(&folder).unwrap();
+    let link = |kind: u16| format!("[General]\r\nInput Device=Somewhere else\r\nFeature Controllers Count=1\r\n[Controller1]\r\nType={kind}\r\nSubtype=0\r\nMidi Message=176\r\nController Number=5\r\nMinimum Value=0\r\nMaximum Value=1\r\n");
+    for (name, kind) in [("a.pms", 20), ("B.pms", 21), ("c.pms", 70)] { fs::write(folder.join(name), link(kind)).unwrap(); }
+    fs::write(folder.join("b.txt"), "").unwrap();
+    w.app(|a| { a.state.remember("Midi", "Midi On", "1"); a.start_midi(); a.midi.settings.device = "Keys".into(); });
+    let path = |name: &str| folder.join(name).display().to_string();
+    let title = |w: &Window| win::text(win::parent(w.part(Kind::Midi, OPEN)));
+    w.click(id::MIDI);
+    w.answer(&[&path("a.pms")]);
+    w.press(Kind::Midi, OPEN);
+    assert_eq!((title(&w), w.link().kind), (format!("MIDI panel - {}", path("a.pms")), 20));
+    w.press(Kind::Midi, NEXT);
+    assert_eq!(w.link().kind, 21);
+    w.press(Kind::Midi, PREVIOUS);
+    w.press(Kind::Midi, PREVIOUS);
+    assert_eq!((w.link().kind, title(&w)), (70, format!("MIDI panel - {}", path("c.pms"))));
+    // The knob itself goes on to the next file. The device stays, as the one in the file is not there.
+    w.midi(peace_core::midi::CONTROL, 5, 1);
+    assert_eq!((w.link().kind, w.app(|a| a.midi.settings.device.clone())), (20, "Keys".into()));
+    w.answer(&[&path("B.pms")]);
+    w.press(Kind::Midi, ADD);
+    assert_eq!(lines_of(&w, Kind::Midi, LINKS).len(), 2);
+    w.answer(&[&path("new.pms")]);
+    w.press(Kind::Midi, SAVE);
+    assert!(fs::read_to_string(folder.join("new.pms")).is_ok_and(|t| t.contains("Count=2")) || ini::decode(&fs::read(folder.join("new.pms")).unwrap()).contains("Count=2"));
+    w.answer(&[&path("missing.pms")]);
+    w.press(Kind::Midi, OPEN);
+    assert_eq!(lines_of(&w, Kind::Midi, LINKS).len(), 2);
+    w.answer(&["yes"]);
+    w.press(Kind::Midi, CLEAR);
+    assert_eq!((lines_of(&w, Kind::Midi, LINKS).len(), title(&w)), (0, "MIDI panel".into()));
+
+    // The general settings, with the look of the messages.
+    w.press(Kind::Midi, OPTIONS);
+    let field = |w: &Window, id: u16, text: &str| {
+        let h = w.part(Kind::MidiOptions, id);
+        win::set_text(h, text);
+        win::send(win::parent(h), WM_COMMAND, id as usize | (EN_KILLFOCUS as usize) << 16, h.0 as isize);
+        w.pump();
+    };
+    for (id, text) in [(PAUSE, "700"), (DELAY, "5"), (SIZE, "20")] { field(&w, id, text); }
+    assert_eq!(win::text(w.part(Kind::MidiOptions, DELAY)), "100");
+    w.pick(Kind::MidiOptions, WHEN, 1);
+    w.choose_in(Kind::MidiOptions, WHEN);
+    w.press(Kind::MidiOptions, BORDER);
+    w.answer(&["0xFF8000"]);
+    w.press(Kind::MidiOptions, COLORS + 2);
+    let ini = w.read("peace.ini");
+    for line in ["Detection Cool Down Delay=700", "Show OSD=1", "Show Delay=100", "Font Size=20", "Show Border=0", "Enabled Color=16744448"] { assert!(ini.contains(line), "{line}: {ini}"); }
+    w.press(Kind::MidiOptions, OWN_COLORS);
+    assert!(win::style(w.part(Kind::MidiOptions, COLORS)) & WS_DISABLED.0 != 0);
+    w.answer(&["yes"]);
+    w.press(Kind::MidiOptions, DEFAULTS);
+    let ini = w.read("peace.ini");
+    for line in ["Detection Cool Down Delay=2000", "Show OSD=2", "Show Border=1", "Enabled Color=40960", "Own Colors=0"] { assert!(ini.contains(line), "{line}: {ini}"); }
+    w.close();
+}
+
+#[test]
+fn the_midi_windows_have_room_in_every_language() {
+    use crate::window::midi::midi_id::*;
+    let w = Window::open("midi room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); a.open_midi(); a.open_midi_options(); });
+        for (kind, id) in [(Kind::MidiOptions, WHEN), (Kind::Midi, INPUT)] {
+            tight.extend(tight_texts(win::parent(w.part(kind, id)), &fonts).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
+            w.app(|a| a.close_panel(kind));
+        }
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}

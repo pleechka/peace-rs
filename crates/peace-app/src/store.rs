@@ -43,8 +43,10 @@ impl Store {
         self.set_in("General", key, value);
     }
 
-    pub fn set_in(&self, section: &str, key: &str, value: &str) {
-        let file = HSTRING::from(self.dir.join("peace.ini").as_os_str());
+    pub fn set_in(&self, section: &str, key: &str, value: &str) { self.set_file(&self.dir.join("peace.ini"), section, key, value); }
+
+    pub fn set_file(&self, file: &Path, section: &str, key: &str, value: &str) {
+        let file = HSTRING::from(file.as_os_str());
         // SAFETY: all strings outlive the call.
         unsafe { let _ = WritePrivateProfileStringW(&HSTRING::from(section), &HSTRING::from(key), &HSTRING::from(value), &file); }
     }
