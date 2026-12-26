@@ -219,8 +219,8 @@ pub fn control(parent: HWND, id: u16, class: PCWSTR, text: &str, (x, y, cx, cy):
     };
     send(h, WM_SETFONT, font.0 as usize, 0);
     // A list cuts its height to whole lines, at first with the wrong font.
-    // SAFETY: plain window call.
-    unsafe { let _ = SetWindowPos(h, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE); }
+    // SAFETY: plain window call, and names of classes are constant texts.
+    unsafe { if [w!("ListBox"), w!("ComboBox")].iter().any(|c| c.as_wide() == class.as_wide()) { let _ = SetWindowPos(h, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE); } }
     crate::skin::dress_new(h);
     h
 }

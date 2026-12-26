@@ -936,6 +936,9 @@ fn the_window_is_the_one_of_peace() {
         let class = String::from_utf16_lossy(&class[..n]).to_lowercase().replace("peacerslevel", "msctls_progress32");
         (class, [r.left - origin.x, r.top - origin.y, r.right - r.left, r.bottom - r.top])
     }).collect());
+    // Only the link that finds out why nothing changes is new.
+    let link = win::area_in(w.h, w.item(id::NO_EFFECT));
+    ours.retain(|(_, q)| *q != [link.left, link.top, link.right - link.left, link.bottom - link.top]);
     let size = win::client(w.h);
     let mut missing = Vec::new();
     // Left out on purpose: the link for donations and the pictures beside it.
@@ -1626,6 +1629,49 @@ fn stored(file: &Path, section: &str, key: &str) -> Option<String> {
 }
 
 #[test]
+fn the_window_is_dark_while_windows_is() {
+    use crate::{skin, window::look::look_id::*};
+    let mut w = Window::open("night");
+    let file = w.dir.join("peace.ini");
+    let windows = |w: &Window, dark: bool| { skin::DARK.set(dark); win::send(w.h, WM_SETTINGCHANGE, 0, 0); };
+    let night = || (skin::look().colored(), skin::look().skin.night);
+    let back = || skin::look().skin.colors[skin::BACK];
+    assert_eq!(night(), (false, false));
+    windows(&w, true);
+    assert_eq!((night(), back()), ((true, true), 0x20_2020));
+    windows(&w, false);
+    assert_eq!(night(), (false, false));
+    // It starts like that, too, and nothing about it is stored.
+    w.close();
+    skin::DARK.set(true);
+    w.start("English");
+    assert_eq!((night(), stored(&file, "Skin", "Skin")), ((true, true), None));
+    // Another knob changes nothing about the colours.
+    w.app(|a| a.open_look());
+    let on = |id: u16| win::style(w.part(Kind::Look, id)) & WS_DISABLED.0 == 0;
+    let checked = || win::send(w.part(Kind::Look, FOLLOW), BM_GETCHECK, 0, 0) == 1;
+    w.press(Kind::Look, THUMBS + 2);
+    assert_eq!((night(), stored(&file, "Skin", "Skin").as_deref(), on(FOLLOW), checked()), ((true, true), Some("0"), true, true));
+    // Whoever doesn't want it gets the light window at once.
+    w.press(Kind::Look, FOLLOW);
+    assert_eq!((night(), checked(), stored(&file, "Skin", "Follow Windows").as_deref()), ((false, false), false, Some("0")));
+    windows(&w, false);
+    windows(&w, true);
+    assert_eq!(night(), (false, false));
+    w.press(Kind::Look, FOLLOW);
+    assert_eq!(night(), (true, true));
+    // A chosen scheme stays, whatever Windows does.
+    let scheme = w.part(Kind::Look, SCHEME);
+    w.pick(Kind::Look, SCHEME, 3);
+    win::send(win::parent(scheme), WM_COMMAND, SCHEME as usize | (CBN_SELCHANGE as usize) << 16, scheme.0 as isize);
+    w.pump();
+    let light = back();
+    assert_eq!((night(), on(FOLLOW), light), ((true, false), false, 0xFA_FAFA));
+    windows(&w, false);
+    assert_eq!((night(), back()), ((true, false), light));
+}
+
+#[test]
 fn colors_and_sliders_are_chosen_and_kept() {
     use crate::{skin, window::look::look_id::*};
     let w = Window::open("look");
@@ -1706,7 +1752,7 @@ fn themes_are_installed_and_removed() {
     use crate::{skin, window::look::look_id::*};
     let w = Window::open("themes");
     let folder = w.dir.join("Theme");
-    let theme = |name: &str| skin::THEMES.iter().position(|t| t.0.contains(name)).unwrap_or_else(|| panic!("{name}"));
+    let theme = |name: &str| skin::THEMES.iter().position(|t| t.contains(name)).unwrap_or_else(|| panic!("{name}"));
     let choose = |i: usize| {
         let h = w.part(Kind::Themes, THEME_LIST);
         win::send(h, LB_SETCURSEL, i, 0);
@@ -1717,8 +1763,8 @@ fn themes_are_installed_and_removed() {
     // Every theme has something to say and a picture.
     for i in 0..skin::THEMES.len() {
         choose(i);
-        assert!(!win::text(w.part(Kind::Themes, README)).is_empty(), "{}", skin::THEMES[i].0);
-        assert!(skin::preview(i, "Theme Screenshot.png").is_some(), "{}", skin::THEMES[i].0);
+        assert!(!win::text(w.part(Kind::Themes, README)).is_empty(), "{}", skin::THEMES[i]);
+        assert!(skin::preview(i, "Theme Screenshot.png").is_some(), "{}", skin::THEMES[i]);
     }
     choose(theme("Dark02"));
     w.answer(&["no"]);
@@ -3164,6 +3210,8 @@ fn the_setup_installs_and_uninstalls() {
     w.press(Kind::Setup, INSTALL);
     assert_eq!((fs::read_to_string(&program).unwrap().as_str(), text(&w, DONE).as_str()), ("a new program", "Done. Peace-rs is ready to start."));
     assert!(!w.dir.join("peace-rs.new").exists());
+    // What is too big for the program lies beside it.
+    assert_eq!(fs::metadata(w.dir.join("peace-rs.dat")).unwrap().len(), crate::data::PARTS.last().unwrap().1.end as u64 + 8);
     // Only the start menu was wanted. The settings say which language the program starts with.
     assert!(!w.dir.join("Desktop/Peace-rs.lnk").exists() && w.dir.join("Start menu/Peace-rs.lnk").exists());
     assert!(w.read("peace.ini").contains("Language=English"));
@@ -3183,8 +3231,8 @@ fn the_setup_installs_and_uninstalls() {
     w.answer(&["yes"]);
     w.press(Kind::Setup, REMOVE);
     assert_eq!((program.exists(), text(&w, REMOVED).as_str(), listed(&key, "DisplayName")), (false, "Peace-rs has been removed.", None));
-    let there = ["Desktop/Peace-rs - Rock.lnk", "Startup/Peace-rs.lnk", "Start menu/Peace-rs.lnk", "Desktop/Peace.lnk", "Desktop/Peace-rs notes.txt", "Rock.peace", "peace.ini"].map(|n| w.dir.join(n).exists());
-    assert_eq!(there, [false, false, false, true, true, true, true]);
+    let there = ["peace-rs.dat", "Desktop/Peace-rs - Rock.lnk", "Startup/Peace-rs.lnk", "Start menu/Peace-rs.lnk", "Desktop/Peace.lnk", "Desktop/Peace-rs notes.txt", "Rock.peace", "peace.ini"].map(|n| w.dir.join(n).exists());
+    assert_eq!(there, [false, false, false, false, true, true, true, true]);
     assert_eq!(w.read("config.txt"), "Preamp: -3 dB\r\n");
     close_window(&w, Kind::Setup, REMOVE);
     assert!(with(w.h, |_| ()).is_none(), "the setup is still open");
@@ -3238,6 +3286,122 @@ fn the_setup_keeps_copies_and_changes_settings() {
     close_window(&w, Kind::Setup, ADD);
 }
 
+/// Before Equalizer APO is there the setup only offers to install it.
+#[test]
+fn the_setup_brings_equalizer_apo() {
+    use crate::window::{effect::Fetch, notes::News, setup::setup_id::*, tabs::TABS};
+    let mut w = Window::open("setup apo");
+    let later = w.dir.join("later");
+    w.close();
+    w.h = window::create(Options { dir: Some(later.clone()), fps: 0.0, demo: false, measure: None, language: Some("English".into()), preset: None, hidden: false });
+    w.app(|a| { a.answers = Some(Vec::new()); a.open_setup(1); });
+    let text = |id: u16| win::text(w.part(Kind::Setup, id));
+    let seen = |id: u16| win::style(w.part(Kind::Setup, id)) & WS_VISIBLE.0 != 0;
+    let on = |id: u16| win::style(w.part(Kind::Setup, id)) & WS_DISABLED.0 == 0;
+    let tell = |f| { w.app(|a| { a.updates.tell(News::Apo(f)); a.read_news(); }); };
+    assert!(seen(GET_APO) && on(GET_APO) && !on(INSTALL) && text(APO_THERE) == "No" && text(NOTE).contains("MB"), "{}", text(NOTE));
+    // The other pages don't show the button, and it comes back.
+    for (page, there) in [(2, false), (1, true)] {
+        win::send(win::parent(w.part(Kind::Setup, INSTALL)), WM_COMMAND, (TABS + page) as usize, 0);
+        w.pump();
+        assert_eq!(seen(GET_APO), there);
+    }
+    w.press(Kind::Setup, GET_APO);
+    assert!(!on(GET_APO) && text(NOTE).starts_with("Downloading Equalizer APO: 0.0 of "), "{}", text(NOTE));
+    tell(Fetch::Progress(5_250_000));
+    assert!(text(NOTE).starts_with("Downloading Equalizer APO: 5.2 of "), "{}", text(NOTE));
+    for (f, words) in [(Fetch::Failed, "failed"), (Fetch::Refused, "administrator"), (Fetch::Ended, "not there")] {
+        tell(f);
+        assert!(on(GET_APO) && seen(GET_APO) && !on(INSTALL) && text(NOTE).contains(words), "{f:?}: {}", text(NOTE));
+    }
+    tell(Fetch::Opened);
+    assert!(!on(GET_APO) && text(NOTE).contains("Tick your headphones"));
+    fs::create_dir_all(&later).unwrap();
+    tell(Fetch::Ended);
+    assert!(!seen(GET_APO) && on(INSTALL) && text(APO_THERE) == "Yes" && text(NOTE).contains("Now install Peace-rs"), "{}", text(NOTE));
+    close_window(&w, Kind::Setup, INSTALL);
+}
+
+#[test]
+fn the_reason_for_no_effect() {
+    use crate::{audio::Device, window::effect::{effect_id::*, Facts, Trouble}};
+    let w = Window::open("no effect");
+    let text = |id: u16| win::text(w.part(Kind::NoEffect, id));
+    let seen = |id: u16| win::style(w.part(Kind::NoEffect, id)) & WS_VISIBLE.0 != 0;
+    w.click(id::NO_EFFECT);
+    // A device nobody has, chosen by Windows, while the configuration is for all of them.
+    w.app(|a| a.audio.devices.lock().unwrap().push(Device { guid: "{0}".into(), name: "Phones".into(), rate: 48000, default: true, input: false }));
+    let look = || { win::send(w.h, WM_TIMER, 12, 0); };
+    look();
+    assert_eq!([LINES, LINES + 1, LINES + 4, LINES + 5, LINES + 6].map(text), ["Equalizer APO is installed", "It reads the commands of Peace-rs", "Windows plays on: Phones", "Equalizer APO is not connected to this device", ""]);
+    assert!(text(ADVICE).contains("Phones") && seen(ACT) && seen(MARKS + 5) && !seen(MARKS + 6));
+    // The configuration is for another one: the button makes it count for all.
+    w.app(|a| (a.state.config.device, a.state.config.device_guid) = ("Speakers".into(), "{1}".into()));
+    look();
+    assert!(text(LINES + 4).ends_with("only for Speakers") && text(LINES + 5).is_empty());
+    w.press(Kind::NoEffect, ACT);
+    assert!(w.app(|a| a.state.config.device_guid.is_empty()) && text(LINES + 4) == "Windows plays on: Phones");
+    // Flat, muted and switched off.
+    w.app(|a| { let s = a.state.current(); s.preamp = 0.0; for b in s.bands.iter_mut() { b.gain = 0.0; } });
+    look();
+    assert!(text(LINES + 3).contains("leaves the sound") && !seen(ACT));
+    w.choose("Vocal");
+    w.click(id::SPEAKER_ON);
+    w.click(id::SWITCH_ON);
+    look();
+    for (line, field) in [("Peace-rs is switched off", id::SWITCH_ON), ("Peace-rs mutes the sound", id::SPEAKER_ON)] {
+        assert_eq!(text(LINES + 2), line);
+        w.press(Kind::NoEffect, ACT);
+        assert!(win::style(w.item(field)) & WS_VISIBLE.0 != 0, "{line}");
+    }
+    assert_eq!(text(LINES + 2), "Peace-rs is switched on");
+    // Somebody else's commands are kept in a copy.
+    fs::write(w.dir.join("config.txt"), "Preamp: -3 dB\r\n").unwrap();
+    look();
+    assert!(text(LINES + 1).contains("does not read"));
+    w.answer(&["yes"]);
+    w.press(Kind::NoEffect, ACT);
+    assert_eq!((w.read("config.txt").as_str(), w.read("configbeforePeace-rs.txt").as_str(), text(LINES + 1).as_str()), ("Include: peace.txt\r\n", "Preamp: -3 dB\r\n", "It reads the commands of Peace-rs"));
+    // At the end it says whether Equalizer APO is at work.
+    let fine = Facts { installed: true, included: true, original: false, on: true, muted: false, changes: true, device: Some("Phones".into()), only: None, connected: true, enhanced: true, allowed: true, working: None };
+    for (working, line, button) in [(None, "Nothing is playing, so it can't be seen at work", false), (Some(true), "It is at work right now", false), (Some(false), "Sound is playing, but Equalizer APO is not at work", true)] {
+        w.app(|a| a.show_facts(&Facts { working, ..fine.clone() }));
+        assert_eq!((text(LINES + 7).as_str(), seen(ACT)), (line, button));
+    }
+    assert_eq!(Facts { working: Some(false), ..fine }.trouble(), Some(Trouble::NotWorking));
+    close_window(&w, Kind::NoEffect, ACT);
+}
+
+#[test]
+fn the_check_window_has_room_in_every_language() {
+    use crate::window::effect::{effect_id::*, Facts, Fetch};
+    let w = Window::open("no effect room");
+    let fonts = win::Fonts::new(8.5, "");
+    let mut tight = Vec::new();
+    let fine = Facts { installed: true, included: true, original: false, on: true, muted: false, changes: true, device: Some("Headphones (a sound device)".into()), only: None, connected: true, enhanced: true, allowed: true, working: Some(true) };
+    let all = [
+        fine.clone(), Facts { working: None, ..fine.clone() }, Facts { working: Some(false), ..fine.clone() }, Facts { allowed: false, ..fine.clone() }, Facts { enhanced: false, ..fine.clone() }, Facts { connected: false, ..fine.clone() },
+        Facts { only: Some("Speakers (another device)".into()), ..fine.clone() }, Facts { changes: false, ..fine.clone() }, Facts { muted: true, ..fine.clone() }, Facts { on: false, ..fine.clone() }, Facts { original: true, ..fine.clone() },
+        Facts { included: false, ..fine.clone() }, Facts { installed: false, ..fine.clone() },
+    ];
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); a.open_no_effect(); });
+        let advice = w.part(Kind::NoEffect, ADVICE);
+        for f in &all {
+            for fetch in [None, Some(Fetch::Progress(1)), Some(Fetch::Opened), Some(Fetch::Ended), Some(Fetch::Failed), Some(Fetch::Refused)] {
+                if fetch.is_some() && f.installed { continue; }
+                w.app(|a| { a.updates.set_apo(fetch); a.show_facts(f); });
+                tight.extend(tight_texts(win::parent(advice), &fonts).into_iter().map(|t| format!("{language}: {t}")));
+                // Three lines at most, with some room for breaks between words.
+                let (text, room) = (win::text(advice), win::client(advice));
+                if fonts.width(&text, crate::layout::Font::Normal) > room.right * 5 / 2 { tight.push(format!("{language}: {text}")); }
+            }
+        }
+        w.app(|a| { a.updates.set_apo(None); a.close_panel(Kind::NoEffect); });
+    }
+    assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
+}
+
 #[test]
 fn a_second_start_finds_the_first() {
     use crate::{start::Show, window::{mark, tell_marked}};
@@ -3266,6 +3430,19 @@ fn the_setup_has_room_in_every_language() {
             tight.extend(tight_texts(win::parent(w.part(Kind::Setup, INSTALL)), &fonts).into_iter().map(|t| format!("{language} {page}: {t}")));
             w.app(|a| { a.close_panel(Kind::Setup); a.quit = false; });
         }
+    }
+    // Without Equalizer APO there is one button more and a text of two lines.
+    use crate::window::effect::Fetch;
+    w.app(|a| a.state.store.dir = w.dir.join("later"));
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); a.updates.set_apo(None); a.open_setup(1); });
+        let note = w.part(Kind::Setup, NOTE);
+        for fetch in [None, Some(Fetch::Progress(1)), Some(Fetch::Opened), Some(Fetch::Ended), Some(Fetch::Failed), Some(Fetch::Refused)] {
+            w.app(|a| { a.updates.set_apo(fetch); a.fill_setup(); });
+            tight.extend(tight_texts(win::parent(note), &fonts).into_iter().map(|t| format!("{language} {fetch:?}: {t}")));
+            if fonts.width(&win::text(note), crate::layout::Font::Normal) > win::client(note).right * 9 / 5 { tight.push(format!("{language}: {}", win::text(note))); }
+        }
+        w.app(|a| { a.close_panel(Kind::Setup); a.quit = false; });
     }
     assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
 }

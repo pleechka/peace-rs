@@ -27,12 +27,12 @@ jobs:
         run: cargo test --workspace
       - name: Build
         run: cargo build --release
-      # The program is its own setup when its name says so.
+      # The program is its own setup when its name says so. Its data go behind it.
       - name: Name the setup
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          mkdir setup && cp target/release/peace-rs.exe "setup/peace-rs-$version-setup.exe"
+          mkdir setup && cat target/release/peace-rs.exe target/release/peace-rs.dat > "setup/peace-rs-$version-setup.exe"
           sha256sum setup/*
       - uses: actions/upload-artifact@v4
         with:

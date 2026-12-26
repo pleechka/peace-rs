@@ -695,7 +695,7 @@ impl App {
         }
     }
 
-    fn restart_audio(&mut self) {
+    pub(super) fn restart_audio(&mut self) {
         if !self.ask(self.texts.get(1389)) || self.answers.is_some() { return; }
         // SAFETY: constant strings. Windows asks for the rights of an administrator itself.
         unsafe { ShellExecuteW(Some(self.hwnd), w!("runas"), w!("cmd.exe"), w!("/c net stop audiosrv /y & net stop AudioEndpointBuilder /y & net start audiosrv"), None, SW_SHOWNORMAL); }

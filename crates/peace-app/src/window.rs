@@ -34,6 +34,7 @@ use windows::{
 pub mod autoeq;
 pub mod commands;
 pub mod control;
+pub mod effect;
 pub mod effects;
 pub mod extras;
 pub mod graph;
@@ -83,6 +84,7 @@ const DAY_TIMER: usize = 8;
 const AUTOMATION_TIMER: usize = 9;
 const BLINK_TIMER: usize = 10;
 const MIDI_TIMER: usize = 11;
+const EFFECT_TIMER: usize = 12;
 const SAVE_AFTER: u32 = 800;
 /// Trackbars count in hundredths of a dB.
 const PER_DB: f64 = 100.0;
@@ -234,7 +236,10 @@ pub fn run(mut options: Options) -> bool {
         if !hidden && asks != Some(true) {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
+            // Drawn at once: everything below can wait until the window is there.
+            let _ = RedrawWindow(Some(hwnd), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN);
         }
+        with(hwnd, |a| if a.tray_active() { a.show_tray(); });
         if !quiet && asks != Some(true) { with(hwnd, |a| { if !hidden { a.graph_at_start(); } a.start_checks(); }); }
         if let Some(length) = measured {
             measure::start();
@@ -284,6 +289,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             SetTextColor(dc, COLORREF(0x0000_00FF));
             SetBkMode(dc, TRANSPARENT);
             return LRESULT(back.0 as isize);
+        }
+        WM_CTLCOLORSTATIC if GetDlgCtrlID(HWND(l.0 as _)) as u16 == id::NO_EFFECT => {
+            let (dc, look) = (HDC(w.0 as _), skin::look());
+            SetTextColor(dc, if effect::broken() { COLORREF(0x0000_00FF) } else { look.link() });
+            SetBkMode(dc, TRANSPARENT);
+            return LRESULT(look.back().0 as isize);
+        }
+        WM_SETCURSOR if GetDlgCtrlID(HWND(w.0 as _)) as u16 == id::NO_EFFECT => {
+            SetCursor(LoadCursorW(None, IDC_HAND).ok());
+            return LRESULT(1);
         }
         WM_CTLCOLORSTATIC | WM_NOTIFY => {
             let which = |h: HWND| match GetDlgCtrlID(h) as u16 {
@@ -356,7 +371,7 @@ impl App {
         let number = |section, key, default| ini.number(section, key, default);
         let problem = (!included).then(|| texts.own("config.txt does not include peace.txt, so changes have no effect.", "В config.txt нет строки «Include: peace.txt», изменения не подействуют.").to_string());
         App {
-            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(&skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
+            hwnd, items: HashMap::new(), controls: Vec::new(), audio: Audio::start(hwnd, options.fps, options.demo), pictures: Pictures::new(skin::look()), fonts: Rc::new(Fonts::new(8.5, "")), panels: Vec::new(), rows: ["Balance on Main", "Bass on Main", "Treble on Main"].map(|key| number("General", key, 0.0) == 1.0), lists: Default::default(), icon, editor: None, resized: false, notice: HWND::default(),
             sizes: Sizes::from_settings(ini), font: (8.5, String::new()), shown: Default::default(), wide_list: number("General", "Large Configurations List", 0.0) != 0.0, small: false, easy: false, spoken: false, trace: false, updates: Default::default(), translation: Default::default(), headphones: Default::default(), importing: None, hearing: None, automation: Default::default(), muting: Default::default(), midi: Default::default(), setup_from: None, about_test: false, quiet: options.demo || options.fps == 0.0,
             tips: HWND::default(), tip: Vec::new(), editing: None, selected_band: None, popup_band: 0, volume: None, dragging: false,
             anticlip: number("General", "Anticlipping", 0.0) == 1.0, taskbar: None, clip_step: 1.0, wheel: 1.0, shape: (0.5, 1.25, 0.8), confirm: 2, esc_to_tray: false,
@@ -419,6 +434,8 @@ impl App {
     fn place_controls(&mut self, l: &Layout) {
         let mut old = std::mem::take(&mut self.controls);
         self.items.clear();
+        // Windows puts each new control behind the others, so the order is right when all are new.
+        let first = old.is_empty();
         let mut previous = HWND_TOP;
         for i in &l.items {
             let h = match old.iter().position(|(o, _)| o.same_control(i)) {
@@ -430,7 +447,7 @@ impl App {
                     }
                     h
                 }
-                None => self.create_control(i, previous),
+                None => self.create_control(i, (!first).then_some(previous)),
             };
             if i.class == Class::Slider { self.set_up_slider(h, i.id, l.thumb); }
             if matches!(i.id, id::WIDE_LIST | id::SMALL) { self.set_picture(i, h); }
@@ -457,7 +474,7 @@ impl App {
     }
 
     /// `previous` decides the order of the Tab key.
-    fn create_control(&self, i: &Item, previous: HWND) -> HWND {
+    fn create_control(&self, i: &Item, previous: Option<HWND>) -> HWND {
         let class = match i.class {
             Class::Static => win::STATIC, Class::Edit => win::EDIT, Class::Button => win::BUTTON, Class::Slider => TRACKBAR_CLASSW, Class::List => w!("ListBox"),
             Class::Combo => w!("ComboBox"), Class::UpDown => UPDOWN_CLASSW, Class::Level => level::CLASS,
@@ -465,7 +482,7 @@ impl App {
         let h = win::control(self.hwnd, i.id, class, &i.text, (i.x, i.y, i.w, i.h), i.style, i.ex, self.fonts.get(i.font));
         // SAFETY: controls of this window; `child` removes itself when the control goes.
         unsafe {
-            let _ = SetWindowPos(h, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if previous.is_some() { let _ = SetWindowPos(h, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
             if matches!(band_of(i.id), Some((_, id::SLIDER | id::FILTER))) || matches!(i.id, id::PREAMP_SLIDER | id::BALANCE_SLIDER | id::BASS_SLIDER | id::TREBLE_SLIDER) { let _ = SetWindowSubclass(h, Some(child), i.id as usize, 0); }
         }
         if i.class == Class::UpDown {
@@ -500,7 +517,7 @@ impl App {
         let look = skin::look();
         crate::knob::forget();
         self.sizes = Sizes::from_settings(&self.state.settings);
-        let old = std::mem::replace(&mut self.pictures, Pictures::new(&look));
+        let old = std::mem::replace(&mut self.pictures, Pictures::new(look.clone()));
         self.show_big_icon(None);
         // SAFETY: no control shows these any more.
         for b in BIG_ICONS.take().into_values() { unsafe { let _ = DeleteObject(HGDIOBJ(b as _)); } }
@@ -904,6 +921,7 @@ impl App {
             WM_ACTIVATE if w as u16 != 0 => {
                 self.check_original();
                 self.keep_effect();
+                self.follow_windows();
                 return None;
             }
             WM_SIZE | WM_SHOWWINDOW => {
@@ -919,6 +937,7 @@ impl App {
                 self.fill_devices();
                 self.fill_include();
                 self.follow_devices();
+                self.look_for_trouble();
             },
             audio::CLIP => self.clip(w != 0),
             audio::FORCED => self.forced(),
@@ -948,6 +967,7 @@ impl App {
             WM_TIMER if w == DAY_TIMER => self.day_passes(),
             WM_TIMER if w == BLINK_TIMER => self.blink(),
             WM_TIMER if w == MIDI_TIMER => self.find_midi(),
+            WM_TIMER if w == EFFECT_TIMER => self.fill_effect(),
             WM_DEVICECHANGE => { self.devices_plugged(); return None; }
             WM_TIMER if w == AUTOMATION_TIMER => self.automation_step(),
             WM_TIMER if w == EDITOR_TIMER => self.check_editor(),
@@ -961,6 +981,7 @@ impl App {
                 return Some(1);
             }
             WM_CLOSE => if self.esc_to_tray { self.hide() } else { self.close() },
+            WM_SETTINGCHANGE => { self.follow_windows(); return None; }
             // Children repaint themselves when the theme or the colours change.
             WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
                 for (_, h) in &self.controls { win::send(*h, msg, w, l); }
@@ -1303,6 +1324,7 @@ impl App {
             id::DONE => self.close(),
             id::EXPERT => self.set_easy(false),
             id::HELP => self.open(HOME),
+            id::NO_EFFECT => self.open_no_effect(),
             id::AUTOEQ => self.open_autoeq(),
             id::TEST => self.open_hearing(),
             _ => if let Some((i, id::FILTER)) = band_of(control) {
@@ -1765,7 +1787,6 @@ impl App {
         if self.state.store.live { mark(self.hwnd, LIVE); }
         self.hotkeys.live = true;
         self.hotkeys.take(self.hwnd);
-        if self.tray_active() { self.show_tray(); }
         if self.state.settings.number("General", "Volume Show", 0.0) == 1.0 { self.open_volume(); }
         self.fill_detached();
         self.install_configurations();
@@ -1860,6 +1881,7 @@ impl App {
             id::SWITCH_ON => self.texts.with(27, "Peace"),
             id::SWITCH_OFF => self.texts.with(28, "Peace"),
             id::PREAMP | id::PREAMP_SLIDER => format!("{} {} dB {}{}", t(32), num::text(s.preamp), s.name, if self.anticlip { format!("\r\n{}", t(562)) } else { String::new() }),
+            id::NO_EFFECT => self.texts.own("Finds out why the equalizer changes nothing", "Выясняет, почему эквалайзер ничего не меняет").into(),
             id::SPEAKER_ON | id::MAIN_SPEAKER => t(26).into(),
             id::SPEAKER_OFF | id::MAIN_MUTED => t(25).into(),
             id::DETACH => t(24).into(),

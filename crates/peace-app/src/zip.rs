@@ -52,7 +52,10 @@ impl Bits<'_> {
 }
 
 /// A Huffman code: how many codes each length has, and the symbols in order.
-struct Code { counts: [usize; 16], symbols: Vec<usize> }
+/// `short` answers at once for the codes that fit into `SHORT` bits: symbol and length, or 0.
+struct Code { counts: [usize; 16], symbols: Vec<usize>, short: Vec<u16> }
+
+const SHORT: u32 = 9;
 
 impl Code {
     fn new(lengths: &[usize]) -> Self {
@@ -61,9 +64,34 @@ impl Code {
         counts[0] = 0;
         let mut symbols: Vec<usize> = (0..lengths.len()).filter(|s| lengths[*s] > 0).collect();
         symbols.sort_by_key(|s| lengths[*s]);
-        Code { counts, symbols }
+        let mut short = vec![0; 1 << SHORT];
+        let (mut code, mut n) = (0usize, 0);
+        for (length, count) in counts.iter().enumerate().take(SHORT as usize + 1).skip(1) {
+            for s in symbols.iter().skip(n).take(*count) {
+                // Codes come with their highest bit first, everything else with the lowest.
+                let first = (code as u32).reverse_bits() as usize >> (32 - length);
+                for i in (first..1 << SHORT).step_by(1 << length) { short[i] = (*s << 4 | length) as u16; }
+                code += 1;
+            }
+            n += count;
+            code <<= 1;
+        }
+        Code { counts, symbols, short }
     }
     fn next(&self, b: &mut Bits) -> Option<usize> {
+        while b.count < SHORT {
+            let Some(more) = b.data.get(b.at) else { break };
+            b.bits |= (*more as u32) << b.count;
+            b.at += 1;
+            b.count += 8;
+        }
+        let s = self.short[b.bits as usize & ((1 << SHORT) - 1)];
+        let length = s as u32 & 15;
+        if length > 0 && length <= b.count {
+            b.bits >>= length;
+            b.count -= length;
+            return Some(s as usize >> 4);
+        }
         let (mut code, mut first, mut index) = (0usize, 0usize, 0usize);
         for n in &self.counts[1..] {
             code |= b.take(1)?;
@@ -76,7 +104,8 @@ impl Code {
     }
 }
 
-fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
+/// Unpacks `size` bytes at most.
+pub fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
     const LENGTHS: [usize; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
     const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
     // A damaged file may claim any size.
@@ -86,6 +115,8 @@ fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
         let last = b.take(1)? == 1;
         let (literals, distances) = match b.take(2)? {
             0 => {
+                // The next bytes may have been read already.
+                b.at -= b.count as usize / 8;
                 (b.bits, b.count) = (0, 0);
                 let n = u16_at(data, b.at)?;
                 out.extend_from_slice(data.get(b.at + 4..b.at + 4 + n)?);
@@ -140,8 +171,9 @@ mod tests {
 
     #[test]
     fn every_theme_can_be_read() {
-        for (name, data) in crate::skin::THEMES {
-            let files = entries(data);
+        for (i, name) in crate::skin::THEMES.iter().enumerate() {
+            let data = crate::skin::packed(i).unwrap();
+            let files = entries(&data);
             assert!(files.len() > 2, "{name}");
             for f in &files { assert!(f.name.ends_with('/') || f.read().is_some(), "{name}: {}", f.name); }
             assert!(files.iter().any(|f| f.name.eq_ignore_ascii_case("readme.txt")), "{name}");
@@ -150,7 +182,7 @@ mod tests {
 
     #[test]
     fn damaged_archives_do_no_harm() {
-        let good = crate::skin::THEMES[0].1;
+        let good = crate::skin::packed(0).unwrap();
         for n in [0, 10, 30, good.len() / 2, good.len() - 5] { for f in entries(&good[..n]) { f.read(); } }
         let mut bad = good.to_vec();
         for i in (0..bad.len()).step_by(97) { bad[i] ^= 0x5A; }

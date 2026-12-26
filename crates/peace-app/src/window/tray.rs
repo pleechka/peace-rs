@@ -10,8 +10,8 @@ pub const COLORS: [&str; 13] = ["red", "yellow", "red", "green", "cyan", "purple
 
 /// What the menu offers.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Item { Settings = 1, Effects, Mute, Preamp, Devices, Configurator, Positions, Window, Switch, KeepWindows, Startup, Restart, Exit }
-const ITEMS: [Item; 13] = [Item::Settings, Item::Effects, Item::Mute, Item::Preamp, Item::Devices, Item::Configurator, Item::Positions, Item::Window, Item::Switch, Item::KeepWindows, Item::Startup, Item::Restart, Item::Exit];
+pub enum Item { Settings = 1, Effects, Mute, Preamp, Devices, Configurator, Positions, Window, Switch, KeepWindows, Startup, Restart, Exit, NoEffect }
+const ITEMS: [Item; 14] = [Item::Settings, Item::Effects, Item::Mute, Item::Preamp, Item::Devices, Item::Configurator, Item::Positions, Item::Window, Item::Switch, Item::KeepWindows, Item::Startup, Item::Restart, Item::Exit, Item::NoEffect];
 /// The lines of the submenus are counted from here.
 const LINES: usize = 1000;
 
@@ -154,6 +154,7 @@ impl App {
             line();
             add(Item::Devices, text(2036), false);
             add(Item::Configurator, text(2038), false);
+            add(Item::NoEffect, self.texts.own("Why don't I hear anything change?", "Почему не слышно эффекта?").into(), false);
             line();
             add(Item::Positions, named(2016), false);
             add(Item::Window, named(if self.visible() { 2003 } else { 2000 }), false);
@@ -245,6 +246,7 @@ impl App {
             Item::Preamp => self.tray_volume(),
             Item::Devices => self.sound_panel(false),
             Item::Configurator => self.configurator(),
+            Item::NoEffect => self.open_no_effect(),
             Item::Positions => self.reset_positions(),
             Item::Window => self.toggle(),
             Item::Switch => self.act(Action::OnOff),

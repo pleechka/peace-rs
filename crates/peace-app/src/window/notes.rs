@@ -1,6 +1,6 @@
 //! Small windows: which interface to use, news about Windows, devices and newer versions, and the properties of a slider.
 use super::*;
-use crate::{log, net, panel::{Event, Kind}, picture};
+use crate::{log, net, panel::{Event, Kind}, picture, window::effect::Fetch};
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_ANY};
 
@@ -34,7 +34,7 @@ const RELEASES: &str = "https://api.github.com/repos/pleechka/peace-rs/releases/
 const FILES: &str = "https://github.com/pleechka/peace-rs/releases/download/";
 
 /// Something the download thread has to say.
-pub enum News { Release(Release), Progress(usize, usize), Ready(PathBuf), Failed, /** About the equalizations of headphones: the number of a text and what it needs. */ Headphones(u16, String), NewHeadphones }
+pub enum News { Release(Release), Progress(usize, usize), Ready(PathBuf), Failed, /** About the equalizations of headphones: the number of a text and what it needs. */ Headphones(u16, String), NewHeadphones, /** About the setup of Equalizer APO. */ Apo(Fetch) }
 
 pub struct Release { pub version: String, pub notes: String, pub setup: Option<(String, String)> }
 
@@ -45,11 +45,22 @@ pub struct Updates {
     release: Option<Release>,
     /// The day of the last check.
     day: u64,
+    pub(super) apo: Option<Fetch>,
+}
+
+impl Updates {
+    /// What a thread needs that downloads something. The one before it stops.
+    pub(super) fn begin(&mut self, window: HWND) -> (isize, Arc<Mutex<Vec<News>>>, Arc<AtomicBool>) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.stop = Arc::default();
+        (window.0 as isize, self.news.clone(), self.stop.clone())
+    }
 }
 
 #[cfg(test)]
 impl Updates {
     pub fn tell(&self, news: News) { self.news.lock().unwrap().push(news); }
+    pub fn set_apo(&mut self, f: Option<Fetch>) { self.apo = f; }
 }
 
 impl Release {
@@ -77,7 +88,7 @@ fn today() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_
 
 /// Tells the window something and repeats it while a dialog keeps the window from listening.
 pub(super) fn report(hwnd: isize, news: &Mutex<Vec<News>>, what: News) {
-    let last = !matches!(what, News::Progress(..) | News::Headphones(..));
+    let last = !matches!(what, News::Progress(..) | News::Headphones(..) | News::Apo(Fetch::Progress(_)));
     news.lock().unwrap_or_else(|e| e.into_inner()).push(what);
     for _ in 0..600 {
         win::post(HWND(hwnd as _), NEWS, 0, 0);
@@ -282,6 +293,7 @@ impl App {
                 News::Release(r) => self.show_release(r),
                 News::Headphones(text, value) => self.headphones_info(text, &value),
                 News::NewHeadphones => self.load_headphones(),
+                News::Apo(f) => self.apo_news(f),
                 News::Progress(there, whole) => if let Some(p) = self.panel(Kind::NewVersion) {
                     if let Some(done) = (there * 100).checked_div(whole) { win::send(p.item(BAR), PBM_SETPOS, done, 0); }
                     p.set(STATUS, &self.texts.with(1062, &there.to_string()));
@@ -344,8 +356,7 @@ impl App {
     fn download(&mut self) {
         let Some((address, hash)) = self.updates.release.as_ref().and_then(|r| r.setup.clone()) else { return };
         if self.answers.is_some() { return; }
-        self.updates.stop = Arc::default();
-        let (hwnd, news, stop) = (self.hwnd.0 as isize, self.updates.news.clone(), self.updates.stop.clone());
+        let (hwnd, news, stop) = self.updates.begin(self.hwnd);
         std::thread::spawn(move || {
             let shown = std::cell::Cell::new(std::time::Instant::now());
             let progress = |there, whole| {

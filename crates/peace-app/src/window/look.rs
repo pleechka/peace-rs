@@ -1,7 +1,7 @@
 //! The windows for colours, sliders and themes. Everything chosen here counts at once.
 use super::*;
 use crate::{
-    panel::{Event, Kind, Panel, Shown, SCROLL},
+    data, panel::{Event, Kind, Panel, Shown, SCROLL},
     skin::{Skin, BACK, BUTTON, BUTTON_TEXT, DISABLED, HOVER, INPUT, LINK, LIST, LIST_TEXT, SUPPORT, TEXT, TICKS, TICK_0},
 };
 use peace_core::ini::{self, Ini};
@@ -16,6 +16,7 @@ pub mod look_id {
     pub const SAVE_AS: u16 = 105;
     pub const READ: u16 = 106;
     pub const NOTE: u16 = 107;
+    pub const FOLLOW: u16 = 108;
     /// The button of a colour and the field that shows it, with the numbers of `skin`.
     pub const COLORS: u16 = 200;
     pub const FIELDS: u16 = 220;
@@ -67,19 +68,19 @@ impl App {
 
     pub fn open_look(&mut self) {
         let title = format!("{SHORT} {}", self.texts.get(1600));
-        self.open_panel(Kind::Look, &title, (905, 560), |a, p| a.build_look(p));
+        self.open_panel(Kind::Look, &title, (905, 577), |a, p| a.build_look(p));
         self.fill_look();
     }
 
     fn build_look(&self, p: &Panel) {
-        const H: i32 = 560;
+        const H: i32 = 577;
         const FIELD: i32 = 20;
         let t = |n| self.texts.get(n);
         // Long texts make the left part and the window wider.
         let widest = |texts: &[u16], least: i32| texts.iter().map(|n| p.width(t(*n))).max().unwrap_or(0).max(least);
         let left = widest(&COLOR_TEXTS.map(|c| c.1), 160) + 15;
         let end = M + left + 5 + FIELD;
-        let checks = widest(&[1687, 1673, 1675, 1684], 0) + M + 16;
+        let checks = widest(&[1687, 1673, 1675, 1684], 0).max(p.width(self.follow_text())) + M + 16;
         let x = end.max(checks) + 20;
         let color = |i: usize, x: i32, y: i32, w: i32, text: u16, tip: u16| {
             p.button(COLORS + i as u16, x, y, w, t(text), t(tip));
@@ -91,7 +92,9 @@ impl App {
         let combo = M + p.width(t(1610)) + 2;
         let schemes: Vec<&str> = (1615..=1627).map(t).collect();
         p.combo(SCHEME, combo, 66, end - combo, &schemes, 0, t(1612));
-        let mut y = 95;
+        let follow = self.follow_text();
+        p.check(FOLLOW, M, 90, follow, "", false);
+        let mut y = 112;
         for (i, text, tip) in &COLOR_TEXTS[..6] { color(*i, M, y, left, *text, *tip); y += 30; }
         y += 5;
         p.check(WINDOWS_BUTTONS, M, y, t(1687), t(1688), false);
@@ -161,6 +164,15 @@ impl App {
         p.widen(width);
     }
 
+    fn follow_text(&self) -> &'static str { self.texts.own("Dark while Windows is dark", "Тёмный вид, когда тёмная Windows") }
+
+    /// Windows may have become dark or light.
+    pub(super) fn follow_windows(&mut self) {
+        if !skin::look().outdated() { return; }
+        self.new_look();
+        self.fill_look();
+    }
+
     pub fn fill_look(&self) {
         let Some(p) = self.panel(Kind::Look) else { return };
         let look = skin::look();
@@ -174,13 +186,14 @@ impl App {
             p.enable(COLORS + i as u16, on);
             p.enable(FIELDS + i as u16, on);
             // Windows' own colours are not ours to show.
-            if s.kind > 0 || i >= TICKS { p.show_in(FIELDS + i as u16, Shown::Color(s.colors[i])); } else { p.show_in(FIELDS + i as u16, Shown::Nothing); }
+            if look.colored() || i >= TICKS { p.show_in(FIELDS + i as u16, Shown::Color(s.colors[i])); } else { p.show_in(FIELDS + i as u16, Shown::Nothing); }
         }
         p.enable(WINDOWS_BUTTONS, s.kind > 0);
+        p.enable(FOLLOW, s.kind == 0);
         p.enable(OWN_BUTTONS, own && !s.windows_buttons);
         p.enable(OWN_LIST, own);
         let check = |id, on: bool| { win::send(p.item(id), BM_SETCHECK, on as usize, 0); };
-        for (id, on) in [(WINDOWS_BUTTONS, s.windows_buttons), (OWN_BUTTONS, s.own_buttons), (OWN_LIST, s.own_list), (TICKS_ON, s.ticks), (SUPPORT_ON, s.support), (LEVEL, self.setting("Graphic Peak Meter", 0.0)), (DEFAULT_THUMB, !s.graphic)] { check(id, on); }
+        for (id, on) in [(FOLLOW, s.follow), (WINDOWS_BUTTONS, s.windows_buttons), (OWN_BUTTONS, s.own_buttons), (OWN_LIST, s.own_list), (TICKS_ON, s.ticks), (SUPPORT_ON, s.support), (LEVEL, self.setting("Graphic Peak Meter", 0.0)), (DEFAULT_THUMB, !s.graphic)] { check(id, on); }
         p.choose(THUMB_AT, (s.thumb_at + 1) as usize);
         p.choose(PREAMP_AT, (s.preamp_at + 1) as usize);
         p.slide(SIZE, s.size - 100);
@@ -266,6 +279,7 @@ impl App {
                 if let Some(c) = self.choose_color(now) { self.change_look(i >= TICKS, |s| s.colors[i] = c); }
                 if i >= TICKS { self.fill_look(); }
             }
+            (FOLLOW, 0) => self.change_look(false, |s| s.follow = checked),
             (WINDOWS_BUTTONS, 0) => self.change_look(false, |s| s.windows_buttons = checked),
             (OWN_BUTTONS, 0) => self.change_look(false, |s| s.own_buttons = checked),
             (OWN_LIST, 0) => self.change_look(false, |s| s.own_list = checked),
@@ -372,7 +386,8 @@ impl App {
 
     fn fill_theme(&self) {
         let (Some(p), Some(i)) = (self.panel(Kind::Themes), self.theme_chosen()) else { return };
-        let text = skin::preview(i, "readme.txt").map(|b| ini::decode(&b)).unwrap_or_default();
+        let gone = || self.texts.own("$1 is missing. Please install Peace-rs again.", "Нет файла $1. Установите Peace-rs ещё раз.").replace("$1", data::FILE);
+        let text = skin::preview(i, "readme.txt").map(|b| ini::decode(&b)).unwrap_or_else(gone);
         p.set(README, &text.lines().collect::<Vec<_>>().join("\r\n"));
         let fit = |(w, h): (i32, i32)| {
             let by = (PREVIEW_SIZE.0 as f64 / w as f64).min(PREVIEW_SIZE.1 as f64 / h as f64).min(1.0);

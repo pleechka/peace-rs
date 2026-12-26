@@ -1,6 +1,6 @@
 //! The window with equalizations for thousands of headphones.
 use super::{notes::{report, News}, *};
-use crate::{log, net, panel::{Event, Kind, NOTIFY}};
+use crate::{data, log, net, panel::{Event, Kind, NOTIFY}};
 use peace_core::{autoeq::{self, Database, OPRA, SOURCES}, import::Part, ini, sevenz};
 use std::{path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc}};
 
@@ -26,7 +26,7 @@ pub mod autoeq_id {
 use autoeq_id::*;
 
 /// The files Peace 1.7.0.12 comes with.
-const ARCHIVE: &[u8] = include_bytes!("../../assets/autoeq/AutoEQCompressed5.7z");
+const ARCHIVE: &str = "AutoEQCompressed5.7z";
 pub const VERSION: &str = "5.1";
 /// Peter Verbeek keeps newer ones here.
 const FILES: &str = "https://sourceforge.net/projects/peace-equalizer-apo-extension/files/AutoEQ/AutoEQCompressed";
@@ -55,7 +55,7 @@ fn read_source(dir: &Path, source: usize) -> Option<Database> {
     let name = SOURCES[source].0;
     let newer = |text: &String| autoeq::version(text).is_some_and(|v| net::newer(v, VERSION));
     if let Some(d) = std::fs::read(dir.join(name)).ok().map(|b| ini::decode(&b)).filter(newer).and_then(Database::read).filter(|d| d.count() > 0) { return Some(d); }
-    Database::read(String::from_utf8(sevenz::Archive::open(ARCHIVE)?.read(name)?).ok()?)
+    Database::read(String::from_utf8(sevenz::Archive::open(&data::read(ARCHIVE)?)?.read(name)?).ok()?)
 }
 
 /// Unpacks newer files beside the settings. Fails with the name of the file that cannot be read.
@@ -146,7 +146,7 @@ impl App {
         p.select_row(LIST, row);
         match &self.headphones.base {
             Some(b) => p.set(INFO, &self.texts.with_all(7004, &[&count.to_string(), SHORT, &b.version])),
-            None => p.set(INFO, &self.texts.with(7010, SOURCES[self.headphones.source].0)),
+            None => p.set(INFO, &self.texts.with(7010, if data::read(ARCHIVE).is_none() { data::FILE } else { SOURCES[self.headphones.source].0 })),
         }
         self.show_headphones();
     }
@@ -306,7 +306,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let own = read_source(&dir, OPRA).unwrap();
         assert_eq!(own.version, VERSION);
-        unpack(&dir, ARCHIVE).unwrap();
+        unpack(&dir, &data::read(ARCHIVE).unwrap()).unwrap();
         assert!(SOURCES.iter().all(|s| dir.join(s.0).exists()));
         let file = dir.join(SOURCES[OPRA].0);
         for (text, version, count) in [("5.0 1\r\nMa\r\nWb\r\nDc\r\nA-1P50G1Q1\r\n", VERSION, own.count()), ("5.2 1\r\nMa\r\nWb\r\nDc\r\nA-1P50G1Q1\r\n", "5.2", 1), ("5.2 0\r\n", VERSION, own.count()), ("nonsense", VERSION, own.count())] {

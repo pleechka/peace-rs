@@ -34,7 +34,8 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; fi
-          mkdir setup && cp target/release/peace-rs.exe "setup/peace-rs-$version-setup.exe"
+          # The setup is the program with its data behind it. It takes itself apart when it installs.
+          mkdir setup && cat target/release/peace-rs.exe target/release/peace-rs.dat > "setup/peace-rs-$version-setup.exe"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Describe the setup
         shell: pwsh

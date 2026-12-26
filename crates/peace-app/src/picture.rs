@@ -1,6 +1,6 @@
-//! Peace's pictures as bitmaps. GDI+ is only loaded while they are read.
+//! Peace's pictures as bitmaps. GDI+ is only started for those of themes.
 use crate::skin::{self, Look};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use windows::Win32::{
     Graphics::{Gdi::*, GdiPlus::*},
     UI::{Shell::SHCreateMemStream, WindowsAndMessaging::{CreateIconFromResourceEx, DestroyIcon, HICON, LR_DEFAULTCOLOR}},
@@ -51,55 +51,115 @@ impl Drop for GdiPlus {
     }
 }
 
-#[derive(Default)]
-pub struct Pictures(RefCell<HashMap<&'static str, HBITMAP>>);
+/// Each picture is read when it is shown for the first time: the start needs only some of them.
+pub struct Pictures { read: RefCell<HashMap<&'static str, HBITMAP>>, look: Rc<Look> }
 
 /// Pictures on buttons with a face; the others lie on the window itself.
-const ON_BUTTONS: [&str; 14] = ["search", "searchup", "searchdown", "plus", "minus", "GraphicEQon", "GraphicEQoff", "importfile", "AutoEQ", "graphshow", "headphones", "changed", "play", "stop"];
+const ON_BUTTONS: [&str; 16] = ["search", "searchup", "searchdown", "plus", "minus", "GraphicEQon", "GraphicEQoff", "importfile", "AutoEQ", "graphshow", "headphones", "changed", "play", "stop", "bandleft", "bandright"];
 
 impl Pictures {
-    /// A theme can replace each picture. Black ones of our own get the colour of texts.
-    pub fn new(look: &Look) -> Self {
-        let _gdi = GdiPlus::start();
-        let mut all = HashMap::new();
-        for (name, data) in IMAGES {
-            // A theme has one switch, whatever was chosen.
-            let switch = name.strip_prefix("on").or_else(|| name.strip_prefix("off")).is_some_and(|n| n.len() == 1);
-            let theme = look.theme_file(&format!("{}.png", if switch { &name[..name.len() - 1] } else { name }));
-            let bitmap = bitmap(theme.as_deref().unwrap_or(data)).or_else(|| bitmap(data)).unwrap_or_default();
-            if theme.is_none() && !switch && !matches!(*name, "peak" | "nopeak" | "balance") {
-                if let Some(c) = look.ink(ON_BUTTONS.contains(name) || FILTERS.contains(name) || *name == "filteroff") { ink(bitmap, c); }
-            }
-            all.insert(*name, bitmap);
-        }
-        // The arrows are on both kinds of buttons.
-        for (name, from) in [("bandleft", "arrowleft"), ("bandright", "arrowright")] {
-            let theme = look.theme_file(&format!("{from}.png"));
-            let own = || IMAGES.iter().find(|i| i.0 == from).and_then(|i| bitmap(i.1));
-            let b = theme.as_deref().and_then(bitmap).or_else(own).unwrap_or_default();
-            if let Some(c) = look.ink(true).filter(|_| theme.is_none()) { ink(b, c); }
-            all.insert(name, b);
-        }
-        Pictures(RefCell::new(all))
-    }
+    pub fn new(look: Rc<Look>) -> Self { Pictures { read: RefCell::default(), look } }
 
     pub fn get(&self, name: &str) -> isize {
-        self.0.borrow().get(name).map_or(0, |b| b.0 as isize)
+        if let Some(b) = self.read.borrow().get(name) { return b.0 as isize; }
+        // The arrows are on both kinds of buttons.
+        let (key, from) = match name { "bandleft" => ("bandleft", "arrowleft"), "bandright" => ("bandright", "arrowright"), _ => ("", name) };
+        let Some((file, data)) = IMAGES.iter().find(|i| i.0 == from) else { return 0 };
+        let key = if key.is_empty() { file } else { key };
+        let b = self.load(key, file, data);
+        self.read.borrow_mut().insert(key, b);
+        b.0 as isize
+    }
+
+    /// A theme can replace each picture. Black ones of our own get the colour of texts.
+    fn load(&self, name: &str, file: &str, data: &[u8]) -> HBITMAP {
+        // A theme has one switch, whatever was chosen.
+        let switch = file.strip_prefix("on").or_else(|| file.strip_prefix("off")).is_some_and(|n| n.len() == 1);
+        let theme = self.look.theme_file(&format!("{}.png", if switch { &file[..file.len() - 1] } else { file }));
+        let bitmap = bitmap(theme.as_deref().unwrap_or(data)).or_else(|| bitmap(data)).unwrap_or_default();
+        if theme.is_none() && !switch && !matches!(file, "peak" | "nopeak" | "balance") {
+            if let Some(c) = self.look.ink(ON_BUTTONS.contains(&name) || FILTERS.contains(&name) || name == "filteroff") { ink(bitmap, c); }
+        }
+        bitmap
     }
 
     pub fn owns(&self, bitmap: isize) -> bool {
-        self.0.borrow().values().any(|b| b.0 as isize == bitmap)
+        self.read.borrow().values().any(|b| b.0 as isize == bitmap)
     }
 }
 
 impl Drop for Pictures {
     fn drop(&mut self) {
         // SAFETY: created in `load`; the windows that showed them are gone.
-        for b in self.0.borrow().values() { unsafe { let _ = DeleteObject((*b).into()); } }
+        for b in self.read.borrow().values() { unsafe { let _ = DeleteObject((*b).into()); } }
     }
 }
 
-fn bitmap(data: &[u8]) -> Option<HBITMAP> {
+/// Our own pictures are simple, and reading them here takes less than half the time GDI+ needs.
+/// Nothing for all other kinds, which GDI+ reads.
+fn simple(data: &[u8]) -> Option<HBITMAP> {
+    let word = |i: usize| Some(u32::from_be_bytes(data.get(i..i + 4)?.try_into().ok()?) as usize);
+    let (w, h) = (word(16)?, word(20)?);
+    // 8 bits for each colour, with or without opacity, and not interlaced.
+    let n = match data.get(24..29)? { [8, 6, 0, 0, 0] => 4, [8, 2, 0, 0, 0] => 3, _ => return None };
+    if !data.starts_with(b"\x89PNG\r\n\x1a\n") || !(1..=4000).contains(&w) || !(1..=4000).contains(&h) { return None; }
+    let (mut at, mut packed) = (8, Vec::new());
+    loop {
+        let part = data.get(at + 8..at + 8 + word(at)?)?;
+        match &data[at + 4..at + 8] {
+            b"IDAT" => packed.extend_from_slice(part),
+            b"IEND" => break,
+            b"IHDR" | b"pHYs" | b"tEXt" | b"sBIT" => {}
+            // Others change how the colours are meant.
+            _ => return None,
+        }
+        at += part.len() + 12;
+    }
+    let row = w * n;
+    let mut lines = crate::zip::inflate(packed.get(2..)?, (row + 1) * h)?;
+    if lines.len() != (row + 1) * h { return None; }
+    let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w as i32, biHeight: h as i32, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: Windows makes room for width x height pixels of 4 bytes.
+    let (bitmap, pixels) = unsafe {
+        let b = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        if bits.is_null() { let _ = DeleteObject(b.into()); return None; }
+        (b, std::slice::from_raw_parts_mut(bits as *mut [u8; 4], w * h))
+    };
+    for y in 0..h {
+        let (above, line) = lines.split_at_mut(y * (row + 1));
+        let above = if y > 0 { &above[(y - 1) * (row + 1) + 1..] } else { &[] };
+        let (kind, line) = (line[0], &mut line[1..=row]);
+        // Each byte is stored as the difference to its neighbours.
+        for x in 0..row {
+            let up = above.get(x).map_or(0, |v| *v as i32);
+            let (left, corner) = if x < n { (0, 0) } else { (line[x - n] as i32, above.get(x - n).map_or(0, |v| *v as i32)) };
+            let guess = match kind {
+                1 => left,
+                2 => up,
+                3 => (left + up) / 2,
+                4 => {
+                    let (a, b, c) = ((up - corner).abs(), (left - corner).abs(), (left + up - 2 * corner).abs());
+                    if a <= b && a <= c { left } else if b <= c { up } else { corner }
+                }
+                _ => 0,
+            };
+            line[x] = line[x].wrapping_add(guess as u8);
+        }
+        // Windows wants the lowest line first, blue before red and the colours multiplied by the opacity.
+        for (p, to) in line.chunks_exact(n).zip(&mut pixels[(h - 1 - y) * w..]) {
+            let a = if n == 4 { p[3] as u32 } else { 255 };
+            let c = |v: u8| ((v as u32 * a + 127) / 255) as u8;
+            *to = [c(p[2]), c(p[1]), c(p[0]), a as u8];
+        }
+    }
+    Some(bitmap)
+}
+
+fn bitmap(data: &[u8]) -> Option<HBITMAP> { simple(data).or_else(|| other(data)) }
+
+fn other(data: &[u8]) -> Option<HBITMAP> {
+    let _gdi = GdiPlus::start();
     let (mut image, mut bitmap) = (std::ptr::null_mut(), HBITMAP::default());
     // SAFETY: the stream copies the data; image and stream are released here.
     unsafe {
@@ -240,5 +300,35 @@ impl Drop for Icon {
     fn drop(&mut self) {
         // SAFETY: created in `new`.
         unsafe { let _ = DestroyIcon(self.0); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_read_as_by_gdiplus() {
+        let pixels = |b: HBITMAP| {
+            let mut d = DIBSECTION::default();
+            // SAFETY: both kinds are bitmaps in memory with 4 bytes per pixel.
+            unsafe {
+                assert_ne!(GetObjectW(b.into(), size_of::<DIBSECTION>() as i32, Some(&mut d as *mut _ as _)), 0);
+                assert_eq!(d.dsBm.bmBitsPixel, 32);
+                let all = std::slice::from_raw_parts(d.dsBm.bmBits as *const [u8; 4], (d.dsBm.bmWidth * d.dsBm.bmHeight) as usize).to_vec();
+                let _ = DeleteObject(b.into());
+                (d.dsBm.bmWidth, d.dsBm.bmHeight, d.dsBmih.biHeight, all)
+            }
+        };
+        for (name, data) in IMAGES {
+            let (ours, theirs) = (pixels(simple(data).expect(name)), pixels(other(data).expect(name)));
+            assert_eq!((ours.0, ours.1, ours.2), (theirs.0, theirs.1, theirs.2), "{name}");
+            let far = ours.3.iter().zip(&theirs.3).filter(|(a, b)| a != b).count();
+            assert_eq!(far, 0, "{name}: {:?}", ours.3.iter().zip(&theirs.3).find(|(a, b)| a != b));
+        }
+        // Damaged ones and other files are nobody's.
+        let data = IMAGES[0].1;
+        for n in [0, 8, 20, 30, 60, data.len() / 2, data.len() - 13] { assert!(simple(&data[..n]).is_none(), "{n}"); }
+        assert!(simple(b"BM something else that is no picture at all").is_none());
     }
 }

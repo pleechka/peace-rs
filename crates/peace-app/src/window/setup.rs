@@ -1,7 +1,7 @@
 //! The setup: the program itself, when its name says "setup". It puts a copy beside Equalizer APO's settings,
 //! like Peace's setup tool does, and takes it away again.
 use super::*;
-use crate::{panel::{Event, Kind, Panel}, shortcut::{known_folder, Shortcut}, start, window::tabs};
+use crate::{data, panel::{Event, Kind, Panel}, shortcut::{known_folder, Shortcut}, start, window::tabs};
 use std::{path::Path, time::Instant};
 use windows::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION},
@@ -27,6 +27,8 @@ pub mod setup_id {
     pub const IN_MENU: u16 = 1005;
     pub const INSTALL: u16 = 1006;
     pub const DONE: u16 = 1007;
+    pub const APO_THERE: u16 = 1008;
+    pub const APO_FOLDER: u16 = 1009;
     pub const DROP_SETTINGS: u16 = 2001;
     pub const DROP_FILES: u16 = 2002;
     pub const REMOVE: u16 = 2003;
@@ -114,12 +116,17 @@ fn patiently<R>(what: impl Fn() -> std::io::Result<R>) -> std::io::Result<R> {
     }
 }
 
-/// Puts the program at its place. The old one stays whole until the new one is complete.
+/// Puts the program and its data at their place. The old ones stay whole until the new ones are complete.
 fn put(from: &Path, to: &Path) -> std::io::Result<()> {
-    let new = to.with_extension("new");
+    let (program, data) = data::split(from)?;
     // Read and written instead of copied: Windows would also copy the mark of a download and warn at every start.
-    std::fs::write(&new, std::fs::read(from)?)?;
-    patiently(|| std::fs::rename(&new, to)).inspect_err(|_| { let _ = std::fs::remove_file(&new); })
+    let write = |to: &Path, content: Vec<u8>| {
+        let new = to.with_extension("new");
+        std::fs::write(&new, content)?;
+        patiently(|| std::fs::rename(&new, to)).inspect_err(|_| { let _ = std::fs::remove_file(&new); })
+    };
+    if let Some(d) = data { write(&to.with_file_name(data::FILE), d)?; }
+    write(to, program)
 }
 
 /// Takes a program away, even when it is this one.
@@ -149,7 +156,7 @@ fn list_program(key: &str, program: &Path) -> windows::core::Result<()> {
         // SAFETY: the size is that of the text with its zero.
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), REG_SZ.0, Some(data.as_ptr() as _), data.len() as u32 * 2).ok()?; }
     }
-    let size = (program.metadata().map_or(0, |m| m.len()) / 1024) as u32;
+    let size = [program.to_path_buf(), program.with_file_name(data::FILE)].iter().map(|f| f.metadata().map_or(0, |m| m.len() as u32 / 1024)).sum();
     for (name, value) in [("EstimatedSize", size), ("NoRepair", 1)] {
         // SAFETY: a number of four bytes.
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), REG_DWORD.0, Some(&value as *const u32 as _), 4).ok()?; }
@@ -218,7 +225,8 @@ impl App {
         let title = self.texts.own("Setup of Peace-rs", "Установка Peace-rs");
         self.open_panel(Kind::Setup, title, (640, 290), |a, p| a.build_setup(p));
         self.fill_setup();
-        if let Some(p) = self.panel(Kind::Setup) { tabs::show(p, page, |_, _| true); }
+        let there = self.apo_there();
+        if let Some(p) = self.panel(Kind::Setup) { tabs::show(p, page, |_, id| id != GET_APO || !there); }
         self.fill_setup();
     }
 
@@ -236,14 +244,13 @@ impl App {
         // Page 1
         let (version, apo, folder) = (own("Version to install", "Версия"), own("Equalizer APO installed?", "Equalizer APO установлен?"), own("Folder", "Папка"));
         let column = X + [version, apo, folder].map(|t| p.width(t)).into_iter().max().unwrap_or(0) + 20;
-        let there = self.state.store.dir.is_dir();
         let path = self.state.store.dir.display().to_string();
-        for (y, text, value) in [(50, version, env!("CARGO_PKG_VERSION")), (75, apo, if there { own("Yes", "Да") } else { own("No. Please install it first.", "Нет. Сначала установите его.") }), (100, folder, path.as_str())] {
-            label(1, y, text);
-            p.label(1000 + tabs::LABEL, column, y, 0, value);
-        }
-        let get = own("Website of Equalizer APO", "Сайт Equalizer APO");
-        if !there { p.button(GET_APO, column + p.width(own("No. Please install it first.", "Нет. Сначала установите его.")) + 15, 70, button(get), get, ""); }
+        for (y, text) in [(50, version), (75, apo), (100, folder)] { label(1, y, text); }
+        p.label(1000 + tabs::LABEL, column, 50, 0, env!("CARGO_PKG_VERSION"));
+        let answers = p.width(own("Yes", "Да")).max(p.width(own("No", "Нет")));
+        p.label(APO_THERE, column, 75, answers, "");
+        let get = own("Install Equalizer APO", "Установить Equalizer APO");
+        p.button(GET_APO, column + answers + 15, 70, button(get), get, "");
         p.check(ON_DESKTOP, X, 130, own("Shortcut on the desktop", "Ярлык на рабочем столе"), "", true);
         p.check(IN_MENU, X, 152, own("Shortcut in the start menu", "Ярлык в меню «Пуск»"), "", true);
         let install = own("Install", "Установить");
@@ -263,7 +270,8 @@ impl App {
         let width = [640, X + p.width(note) + X, column + p.width(&path) + X, tabs::end(p, 12, &pages) + 10, X + row + X, X + help.iter().map(|t| p.width(t)).max().unwrap_or(0) + X].into_iter().max().unwrap_or(640);
         p.widen(width);
         p.label(DONE, beside, 185, width - beside - X, "");
-        p.label(NOTE, X, 215, width - 2 * X, if self.with_original() { note } else { "" });
+        p.add(APO_FOLDER, win::STATIC, (column, 100, width - column - X, 20), 0x8100, 0, Font::Normal, "", "");
+        p.wrapped(NOTE, (X, 212, width - 2 * X, 34), if self.with_original() { note } else { "" });
         p.big_icon(STATE, (width - icon, 45), 48, Icon::new("red", 48));
 
         // Page 2
@@ -331,12 +339,18 @@ impl App {
     }
 
     /// Everything that depends on the files and settings.
-    fn fill_setup(&self) {
+    pub fn fill_setup(&self) {
         let Some(p) = self.panel(Kind::Setup) else { return };
-        let (program, there) = (self.program(), self.state.store.dir.is_dir());
+        let (program, there) = (self.program(), self.apo_there());
         let installed = program.exists();
         let version = version_of(&program).unwrap_or_default();
         let own = |en, ru| self.texts.own(en, ru);
+        p.set(APO_THERE, if there { own("Yes", "Да") } else { own("No", "Нет") });
+        p.set(APO_FOLDER, &self.state.store.dir.display().to_string());
+        // Without Equalizer APO nothing else can be done, so the line below is about it.
+        if !there || self.updates.apo.is_some() { p.set(NOTE, &self.apo_text()); }
+        p.enable(GET_APO, !self.updates.apo.is_some_and(effect::Fetch::busy));
+        if win::style(p.item(INSTALL)) & WS_VISIBLE.0 != 0 { win::show(p.item(GET_APO), !there); }
         let text = if !installed { own("Not installed yet.", "Ещё не установлен.") } else if version == env!("CARGO_PKG_VERSION") { own("$1 is installed.", "Версия $1 установлена.") } else { own("$1 is installed and will be replaced.", "Установлена версия $1, она будет заменена.") };
         p.set(DONE, &text.replace("$1", &version));
         p.set(REMOVED, if installed { "" } else { own("Peace-rs is not installed.", "Peace-rs не установлен.") });
@@ -353,9 +367,13 @@ impl App {
     pub(super) fn setup_event(&mut self, e: Event) {
         let Some(p) = self.panel(Kind::Setup) else { return };
         match (e.id, e.code as u32) {
-            (id, 0) if (tabs::TABS + 1..tabs::TABS + 7).contains(&id) => tabs::show(p, id - tabs::TABS, |_, _| true),
+            (id, 0) if (tabs::TABS + 1..tabs::TABS + 7).contains(&id) => {
+                let there = self.apo_there();
+                tabs::show(p, id - tabs::TABS, |_, id| id != GET_APO || !there);
+            }
             (START, 0) => self.start_installed(),
-            (GET_APO | SITE, 0) => self.open(APO_SITE),
+            (GET_APO, 0) => self.get_apo(),
+            (SITE, 0) => self.open(APO_SITE),
             (ASK, 0) => self.open(ISSUES),
             (OTHERS, 0) => self.open(VERSIONS),
             (DEVICES, 0) => self.configurator(),
@@ -438,6 +456,7 @@ impl App {
         if !self.ask_yes(self.texts.own("Uninstall Peace-rs?", "Удалить Peace-rs?")) { return; }
         self.stop_running();
         if let Err(e) = take_away(&self.program()) { return self.tell(&format!("{}: {e}", self.program().display())); }
+        let _ = std::fs::remove_file(self.program().with_file_name(data::FILE));
         for place in [Place::Desktop, Place::Menu, Place::Startup] {
             for file in self.shortcuts(place).and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten() {
                 let name = file.file_name().to_string_lossy().into_owned();

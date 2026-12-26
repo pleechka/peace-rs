@@ -43,7 +43,7 @@ impl State {
     pub fn new(store: Store, writer: Writer) -> Self {
         let limits = Limits::default();
         let mut state = State {
-            settings: store.settings(), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), keys: HashMap::new(), selected: String::new(),
+            settings: Ini::parse(""), config: preset::read("", &limits), blocked: store.original_running(), presets: Vec::new(), keys: HashMap::new(), selected: String::new(),
             changed: false, speaker: 0, shown: 1, on: true, muted: false, copied: None, unsaved: false, trial: None, includes: None, write_all: false, snap: 0.1, auto: Automation::default(), sets: Vec::new(), set: String::new(), beside: HashMap::new(), store, limits, writer,
         };
         state.reload();

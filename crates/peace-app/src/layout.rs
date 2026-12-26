@@ -41,7 +41,7 @@ pub mod id {
         DEVICES CONFIGURATOR EFFECTS EFFECTS_ON COMMANDS COMMANDS_ON GRAPH TEST MORE LESS BAND_LEFT BAND_RIGHT PREDEFINED PRESETS
         METER NO_PEAK PEAK NOT_FORCED FORCED ANTICLIP ANTICLIP_LABEL VOLUME_METER MAIN_SPEAKER MAIN_MUTED VOLUME VOLUME_LABEL MUTED_LABEL TASKBAR TASKBAR_LABEL
         SAVE HOTKEY RENAME DELETE SHORTCUT EXPORT AUTOMATION MIDI SETTINGS HELP TRAY DONE WIDE_LIST SMALL
-        LABEL METER_LABEL BALANCE BALANCE_SLIDER BASS BASS_SLIDER TREBLE TREBLE_SLIDER EXPERT
+        LABEL METER_LABEL BALANCE BALANCE_SLIDER BASS BASS_SLIDER TREBLE TREBLE_SLIDER EXPERT NO_EFFECT
     }
     /// Controls of slider `n` have the numbers `BANDS + 8 * n + part`.
     pub const BANDS: u16 = 1000;
@@ -202,7 +202,11 @@ pub fn build(p: &Params) -> Layout {
     // An error takes the place of the explanation. With the long list Peace explains the list there.
     let (switch_x, switch_y) = if easy { (width - switch.0 - 10, 6) } else { (switch_x, switch_y) };
     let (text_x, text) = if wide_list { (29, 201) } else { (5, 30) };
-    b.add(ERROR, Class::Static, (text_x, 5, switch_x - 5 - text_x, line), false, 0x0002_0100, 0, Font::Normal, "");
+    // Not in Peace: finds out why the equalizer changes nothing.
+    let help = p.texts.own("No effect?", "Нет эффекта?");
+    let help_x = switch_x - 10 - (p.width_of)(help, Font::Link);
+    b.add(NO_EFFECT, Class::Static, (help_x, 5, switch_x - 10 - help_x, 16), true, 0x100, 0, Font::Link, help);
+    b.add(ERROR, Class::Static, (text_x, 5, help_x - 5 - text_x, line), false, 0x0002_0100, 0, Font::Normal, "");
     b.label(EXPLANATION, text_x, 5, 0, t(text));
     b.picture(ICON, width - 54, 3, (48, 48), true);
     b.switch(SWITCH_ON, switch_x, switch_y, switch, true, &p.texts.with(53, "Peace-rs"));
@@ -370,7 +374,7 @@ pub fn build(p: &Params) -> Layout {
     b.image(WIDE_LIST, list_end, y + s.list_h - 40, (17, 40), true, t(if wide_list { 612 } else { 611 }));
     b.image(SMALL_VIEW, list_end + 22, y + s.list_h - MINI.1, MINI, true, t(601));
     if easy {
-        b.items.retain(|i| matches!(i.id, ERROR | EXPLANATION | SWITCH_ON | SWITCH_OFF | PREAMP..=SPEAKER_OFF | PREDEFINED..=DELETE | BALANCE..=EXPERT | LABEL | METER_LABEL | HELP | DONE | DEVICES | CONFIGURATOR)
+        b.items.retain(|i| matches!(i.id, ERROR | EXPLANATION | NO_EFFECT | SWITCH_ON | SWITCH_OFF | PREAMP..=SPEAKER_OFF | PREDEFINED..=DELETE | BALANCE..=EXPERT | LABEL | METER_LABEL | HELP | DONE | DEVICES | CONFIGURATOR)
             && !matches!(i.id, HOTKEY | RENAME) || band_of(i.id).is_some_and(|b| b.1 < Q));
         // The frequencies cannot be changed here.
         for i in b.items.iter_mut().filter(|i| band_of(i.id).is_some_and(|b| b.1 == FREQ)) { i.style |= 0x0800_0000; }

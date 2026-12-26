@@ -54,6 +54,10 @@ impl Bar {
                 FillRect(bar.dc[full], &r, look.back());
                 if let Some(p) = &pictures {
                     p[full].draw(bar.dc[full], 0, 0, 255);
+                } else if let Some([_, line, empty]) = look.all_dark().filter(|_| full == 0) {
+                    let inner = RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 };
+                    FillRect(bar.dc[full], &r, look.brush(line));
+                    FillRect(bar.dc[full], &inner, look.brush(empty));
                 } else if theme.is_invalid() {
                     let inner = RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 };
                     FillRect(bar.dc[full], &r, GetSysColorBrush(COLOR_BTNSHADOW));

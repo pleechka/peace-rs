@@ -150,6 +150,7 @@ impl App {
         if self.panel(kind).is_none() { return; }
         if kind == Kind::Translate { self.translation_closed(); }
         if kind == Kind::NewVersion { self.stop_download(); }
+        if kind == Kind::NoEffect { self.no_effect_closed(); }
         if kind == Kind::Graph { self.graph_closed(); }
         if kind == Kind::AutoEq { self.autoeq_closed(); }
         if kind == Kind::Import { self.importing = None; }
@@ -185,6 +186,7 @@ impl App {
             Kind::Meters | Kind::ForceMute => self.meters_event(e),
             Kind::Midi | Kind::MidiOptions => self.midi_event(e),
             Kind::Setup => self.setup_event(e),
+            Kind::NoEffect => self.effect_event(e),
             Kind::Settings | Kind::SliderKeys => self.settings_event(e),
             Kind::Look | Kind::Themes => self.look_event(e),
             Kind::Translate => self.translate_event(e),

@@ -1,7 +1,7 @@
 //! Colours, sliders and buttons of the program: those of Windows, a scheme of Peace, own colours or a theme.
 //!
 //! Every window procedure asks `message` first. While Windows' own look is chosen that does nothing at all.
-use crate::{picture::{self, Picture}, win};
+use crate::{data, picture::{self, Picture}, win};
 use peace_core::ini::Ini;
 use std::{cell::{Cell, RefCell}, collections::HashMap, path::{Path, PathBuf}, rc::Rc};
 use windows::{
@@ -13,13 +13,12 @@ use windows::{
     },
 };
 
-macro_rules! themes { ($($name:literal $text:literal)*) => { &[$(($name, include_bytes!(concat!("../assets/themes/", $name, ".zip")) as &[u8])),*] }; }
 /// The themes that come with Peace, without the two whose graphics are meant for Peace only.
-pub static THEMES: &[(&str, &[u8])] = themes![
-    "ThemeDark01" 2250 "ThemeDark02" 2251 "ThemeDark03" 2252 "ThemeDarkAlternatingSliders" 2253 "ThemeGreenEffectsPanel" 2254 "ThemeVaporWave" 2255 "ThemeMintBlue" 2277
-    "ThemeLightWeight" 2256 "ThemeWindows11Blues" 2257 "ThemeLightPastel" 2274 "ThemeClassic" 2258 "ThemeAlternatingSliders" 2259 "ThemeIcons01" 2260 "ThemeIcons02" 2261
-    "ThemeIconsClassic" 2262 "ThemeEffectsPanel01" 2263 "ThemeEffectsPanel02" 2264 "ThemePeakMeter01" 2265 "ThemePeakMeter02" 2266 "ThemePeakMeter03" 2267 "ThemePeakMeter04" 2268
-    "ThemePeakMeter05" 2269 "ThemePeakMeter06" 2270 "ThemePeakMeter07" 2271 "ThemePeakMeter08" 2272 "ThemePeakMeterBlackWhite" 2273
+pub const THEMES: [&str; 26] = [
+    "ThemeDark01", "ThemeDark02", "ThemeDark03", "ThemeDarkAlternatingSliders", "ThemeGreenEffectsPanel", "ThemeVaporWave", "ThemeMintBlue",
+    "ThemeLightWeight", "ThemeWindows11Blues", "ThemeLightPastel", "ThemeClassic", "ThemeAlternatingSliders", "ThemeIcons01", "ThemeIcons02",
+    "ThemeIconsClassic", "ThemeEffectsPanel01", "ThemeEffectsPanel02", "ThemePeakMeter01", "ThemePeakMeter02", "ThemePeakMeter03", "ThemePeakMeter04",
+    "ThemePeakMeter05", "ThemePeakMeter06", "ThemePeakMeter07", "ThemePeakMeter08", "ThemePeakMeterBlackWhite",
 ];
 /// The texts that name them.
 pub const THEME_TEXTS: [u16; 26] = [
@@ -67,6 +66,10 @@ const SCHEMES: [[u32; 6]; 11] = [
 pub struct Skin {
     /// 0 is Windows, 1 the own colours, 2 and above the schemes.
     pub kind: usize,
+    /// With the colours of Windows: dark ones as long as Windows is dark.
+    pub follow: bool,
+    /// That is the case now.
+    pub night: bool,
     pub windows_buttons: bool,
     pub own_buttons: bool,
     pub own_list: bool,
@@ -95,6 +98,28 @@ pub fn color(text: &str) -> Option<u32> {
 
 fn brighter(c: u32, by: i32) -> u32 { [16, 8, 0].iter().fold(0, |all, s| all | (((c >> s & 0xFF) as i32 + by).clamp(0, 255) as u32) << s) }
 pub fn rgb(c: u32) -> COLORREF { COLORREF((c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF) }
+/// The scheme that takes the place of Windows' colours when Windows is dark.
+const NIGHT: usize = 5;
+
+/// Whether Windows wants programs to be dark. With its high contrast the colours stay those of Windows.
+#[cfg(not(test))]
+fn windows_dark() -> bool {
+    use windows::Win32::{System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD}, UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW}};
+    let (mut light, mut size) = (1u32, 4u32);
+    let mut contrast = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    // SAFETY: both buffers have the stated sizes. Without an answer Windows is light.
+    unsafe {
+        let _ = RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut u32 as _), Some(&mut size));
+        let _ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, contrast.cbSize, Some(&mut contrast as *mut _ as _), Default::default());
+    }
+    light == 0 && !contrast.dwFlags.contains(HCF_HIGHCONTRASTON)
+}
+
+#[cfg(test)]
+thread_local! { pub static DARK: Cell<bool> = const { Cell::new(false) }; }
+#[cfg(test)]
+fn windows_dark() -> bool { DARK.get() }
+
 fn dark(c: u32) -> bool { (c >> 16 & 0xFF) * 3 + (c >> 8 & 0xFF) * 6 + (c & 0xFF) < 1280 }
 
 impl Default for Skin {
@@ -109,14 +134,17 @@ impl Skin {
         let number = |key: &str, default: f64| get(key).map_or(default, peace_core::num::parse);
         let own_kind = theme.and_then(|t| t.get(S, "Skin"));
         let kind = own_kind.or_else(|| settings.get(S, "Skin")).map_or(0.0, peace_core::num::parse).clamp(0.0, SCHEMES.len() as f64 + 1.0) as usize;
+        // A theme with colours of its own knows better.
+        let follow = settings.number(S, "Follow Windows", 1.0) == 1.0;
+        let night = kind == 0 && follow && own_kind.is_none() && windows_dark();
         let windows_buttons = match (kind, theme.filter(|_| own_kind.is_some())) {
-            (0, _) => true,
+            (0, _) => !night,
             (1, Some(t)) => t.number(S, "Buttons", 1.0) == 1.0,
             (_, Some(_)) => false,
             _ => settings.number(S, "Buttons", 0.0) == 1.0,
         };
         let on = |key: &str, default: f64| number(key, default) == 1.0;
-        let scheme = SCHEMES[kind.saturating_sub(2)];
+        let scheme = SCHEMES[if night { NIGHT } else { kind.saturating_sub(2) }];
         let stored = |i: usize, default: u32| if kind == 1 { get(KEYS[i]).and_then(color).unwrap_or(default) } else { default };
         let mut colors = [0; 14];
         for i in 0..6 { colors[i] = stored(i, scheme[i]); }
@@ -129,7 +157,7 @@ impl Skin {
         for (i, default) in [(TICKS, 0xA0A0A0), (TICK_0, 0x606060), (SUPPORT, 0x800000)] { colors[i] = get(KEYS[i]).and_then(color).unwrap_or(default); }
         let place = |key| number(key, 0.0).clamp(-1.0, 1.0) as i32;
         Skin {
-            kind, windows_buttons, own_buttons, own_list, colors, graphic: on("Graphic Sliders", 0.0), thumb: (number("Slider Thumb", 0.0) as usize).min(THUMBS.len() - 1),
+            kind, follow, night, windows_buttons, own_buttons, own_list, colors, graphic: on("Graphic Sliders", 0.0), thumb: (number("Slider Thumb", 0.0) as usize).min(THUMBS.len() - 1),
             thumb_at: place("Slider Thumb Position"), preamp_at: place("Pre Amp Slider Thumb Position"), rail: number("Slider Background", 2.0).clamp(0.0, 5.0) as usize,
             ticks: on("Slider Tick", 1.0), support: on("Slider Support Tick", 0.0), size: number("Thumb Size", 100.0).clamp(50.0, 150.0) as i32,
             tint: ["Red", "Green", "Blue"].map(|c| number(&format!("Thumb Color {c}"), 0.0).clamp(-1.0, 1.0)), switch: number("On Off Switch", 1.0).clamp(1.0, 6.0) as usize,
@@ -142,7 +170,7 @@ impl Skin {
         let mut all: Vec<(String, String)> = vec![("Skin".into(), self.kind.to_string())];
         if self.kind == 1 { all.extend((0..11).map(|i| (KEYS[i].to_string(), self.colors[i].to_string()))); }
         let more = [
-            ("Buttons", bit(self.kind > 0 && self.windows_buttons)), ("Buttons Colors", bit(self.own_buttons)), ("List Colors", bit(self.own_list)), ("Graphic Sliders", bit(self.graphic)),
+            ("Follow Windows", bit(self.follow)), ("Buttons", bit(self.kind > 0 && self.windows_buttons)), ("Buttons Colors", bit(self.own_buttons)), ("List Colors", bit(self.own_list)), ("Graphic Sliders", bit(self.graphic)),
             ("Slider Thumb", self.thumb.to_string()), ("Slider Thumb Position", self.thumb_at.to_string()), ("Pre Amp Slider Thumb Position", self.preamp_at.to_string()),
             ("Slider Background", self.rail.to_string()), ("Slider Tick", bit(self.ticks)), ("Slider Support Tick", bit(self.support)), ("Thumb Size", self.size.to_string()),
             ("Thumb Color Red", peace_core::num::text(self.tint[0])), ("Thumb Color Green", peace_core::num::text(self.tint[1])), ("Thumb Color Blue", peace_core::num::text(self.tint[2])),
@@ -210,8 +238,12 @@ impl Look {
         }
     }
 
+    /// The colour of a link in the main window.
+    pub fn link(&self) -> COLORREF { rgb(if self.colored() { self.skin.colors[LINK] } else { 0x00_60A0 }) }
     /// Whether anything is different from plain Windows.
-    pub fn colored(&self) -> bool { self.skin.kind > 0 }
+    pub fn colored(&self) -> bool { self.skin.kind > 0 || self.skin.night }
+    /// Windows became dark or light, and this look doesn't show it yet.
+    pub fn outdated(&self) -> bool { self.skin.kind == 0 && self.skin.follow && self.setting("Skin", "Skin").is_none() && self.skin.night != windows_dark() }
     /// Background and knob of a slider: the configuration goes before the theme.
     fn slider(&self, i: usize) -> (Option<u32>, Option<u32>) {
         let own = |property: u8| OWN.with_borrow(|o| o.iter().find(|c| (c.0, c.1) == (i, property)).map(|c| c.2));
@@ -254,6 +286,12 @@ impl Look {
     pub fn brush(&self, c: u32) -> HBRUSH {
         // SAFETY: freed in `drop`.
         *self.brushes.borrow_mut().entry(c).or_insert_with(|| unsafe { CreateSolidBrush(rgb(c)) })
+    }
+
+    /// Everything is dark, boxes too: background, lines and boxes for parts that Windows would paint nearly white.
+    pub fn all_dark(&self) -> Option<[u32; 3]> {
+        let (back, box_) = (self.skin.colors[BACK], self.skin.colors[BOX]);
+        (self.colored() && dark(back) && dark(box_)).then(|| [back, brighter(back, 64), box_])
     }
 
     /// The colour black pictures need to be seen, if black would not do.
@@ -310,6 +348,8 @@ impl Look {
         let class = class(h);
         if class == "Static" {
             if painted(h) { return; }
+            // SAFETY: the procedure only draws, and only as long as everything is dark.
+            if self.all_dark().is_some() && win::style(h) & 0x1F == ETCHED { unsafe { let _ = SetWindowSubclass(h, Some(frame), 1, 0); } }
             // SAFETY: as in `enable`.
             let grey = win::style(h) & WS_DISABLED.0 != 0 || unsafe { SetWindowLongPtrW(h, GWLP_USERDATA, 0) } == GREY;
             if grey { win::enable(h, true); win::enable(h, false); }
@@ -338,7 +378,12 @@ impl Look {
             "Edit" if night && win::style(h) & ES_MULTILINE as u32 != 0 => Some((w!("DarkMode_Explorer"), PCWSTR::null())),
             "Edit" if night => Some((w!("DarkMode_CFD"), PCWSTR::null())),
             "ComboBox" if self.colored() => Some((w!(" "), w!(" "))),
-            "ListBox" if self.colored() && dark(self.skin.colors[LIST]) => Some((w!("DarkMode_Explorer"), PCWSTR::null())),
+            "ListBox" if self.colored() && dark(self.skin.colors[LIST]) => {
+                // SAFETY: the procedure only draws, and only as long as the list is dark.
+                unsafe { let _ = SetWindowSubclass(h, Some(lines), 2, 1); }
+                Some((w!("DarkMode_Explorer"), PCWSTR::null()))
+            }
+            "msctls_updown32" => Some((if night { w!("DarkMode_Explorer") } else { PCWSTR::null() }, PCWSTR::null())),
             // Windows' own group box writes in black on everything.
             "Button" if kind == BS_GROUPBOX as u32 && self.colored() => Some((w!(" "), w!(" "))),
             "ComboBox" | "Edit" | "ListBox" => Some((PCWSTR::null(), PCWSTR::null())),
@@ -392,6 +437,55 @@ unsafe extern "system" fn headings(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: u
         }
     }
     DefSubclassProc(h, msg, w, l)
+}
+
+/// Windows paints the chosen lines of a dark list white, with white letters. They are painted again, in the colours of Windows.
+/// `on` is 0 while the list is filled and shall not be seen.
+unsafe extern "system" fn lines(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, on: usize) -> LRESULT {
+    let result = DefSubclassProc(h, msg, w, l);
+    let drawn = match msg {
+        WM_SETREDRAW => { let _ = SetWindowSubclass(h, Some(lines), 2, w.0); w.0 != 0 }
+        WM_PAINT | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_KEYDOWN | WM_CHAR | WM_SETFOCUS | WM_KILLFOCUS | WM_ENABLE | WM_TIMER | WM_VSCROLL | WM_MOUSEWHEEL | LB_SETCURSEL | LB_SETSEL
+            | LB_SELECTSTRING | LB_SELITEMRANGE | LB_SELITEMRANGEEX | LB_SETTOPINDEX | LB_SETCARETINDEX | LB_INSERTSTRING | LB_DELETESTRING => on != 0,
+        // Dragging over the lines.
+        WM_MOUSEMOVE => on != 0 && w.0 & 1 != 0,
+        _ => false,
+    };
+    let look = look();
+    if !drawn || !look.colored() || !dark(look.skin.colors[LIST]) || win::style(h) & WS_VISIBLE.0 == 0 { return result; }
+    let (inner, count) = (win::client(h), win::send(h, LB_GETCOUNT, 0, 0));
+    let off = win::style(h) & WS_DISABLED.0 != 0;
+    let (back, text) = if off { (look.brush(brighter(look.skin.colors[LIST], 30)), look.color(DISABLED)) } else { (GetSysColorBrush(COLOR_HIGHLIGHT), COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT))) };
+    let dc = GetDC(Some(h));
+    let font = SelectObject(dc, HGDIOBJ(win::send(h, WM_GETFONT, 0, 0) as _));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, text);
+    for i in win::send(h, LB_GETTOPINDEX, 0, 0)..count {
+        let mut r = RECT::default();
+        if win::send(h, LB_GETITEMRECT, i as usize, &mut r as *mut _ as isize) < 0 || r.top >= inner.bottom { break; }
+        if win::send(h, LB_GETSEL, i as usize, 0) <= 0 { continue; }
+        FillRect(dc, &r, back);
+        let mut line = vec![0u16; win::send(h, LB_GETTEXTLEN, i as usize, 0).max(0) as usize + 1];
+        let n = win::send(h, LB_GETTEXT, i as usize, line.as_mut_ptr() as isize).max(0) as usize;
+        let _ = TextOutW(dc, r.left + 2, r.top, &line[..n]);
+    }
+    SelectObject(dc, font);
+    ReleaseDC(Some(h), dc);
+    result
+}
+
+/// The style of a label that is only a frame.
+const ETCHED: u32 = 0x12;
+
+/// Etched frames have a white edge. Only the edge is painted: other controls are inside.
+unsafe extern "system" fn frame(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    let look = look();
+    let Some([_, line, _]) = look.all_dark().filter(|_| msg == WM_PAINT) else { return DefSubclassProc(h, msg, w, l) };
+    let mut ps = PAINTSTRUCT::default();
+    let dc = BeginPaint(h, &mut ps);
+    FrameRect(dc, &win::client(h), look.brush(line));
+    let _ = EndPaint(h, &ps);
+    LRESULT(0)
 }
 
 /// A new control or window. Windows' own look needs nothing.
@@ -502,6 +596,13 @@ pub unsafe fn message(h: HWND, msg: u32, w: WPARAM, l: LPARAM, links: std::ops::
         WM_CTLCOLORLISTBOX => if class(control) == "ListBox" { paint(LIST_TEXT, LIST) } else { paint(INPUT, BOX) },
         WM_NOTIFY if (*(l.0 as *const NMHDR)).code == NM_CUSTOMDRAW => {
             let d = &*(l.0 as *const NMCUSTOMDRAW);
+            // The rail of a slider is nearly white.
+            if let Some([_, line, _]) = look.all_dark().filter(|_| class(d.hdr.hwndFrom) == "msctls_trackbar32") {
+                if d.dwDrawStage == CDDS_PREPAINT { return Some(LRESULT(CDRF_NOTIFYITEMDRAW as isize)); }
+                if d.dwDrawStage != CDDS_ITEMPREPAINT || d.dwItemSpec != TBCD_CHANNEL as usize { return None; }
+                FillRect(d.hdc, &d.rc, look.brush(line));
+                return Some(LRESULT(CDRF_SKIPDEFAULT as isize));
+            }
             if class(d.hdr.hwndFrom) != "Button" || d.dwDrawStage != CDDS_PREPAINT { return None; }
             button(&look, d, flat(GetDlgCtrlID(d.hdr.hwndFrom) as u16)).map(|r| LRESULT(r as isize))
         }
@@ -648,11 +749,12 @@ unsafe fn slider(look: &Look, d: &NMCUSTOMDRAW, band: Option<usize>) -> isize {
 /// Puts the files of a theme into the theme folder. `keep` adds them to those of the last theme.
 pub fn install(dir: &Path, theme: usize, keep: bool) -> std::io::Result<()> {
     let folder = theme_folder(dir);
+    let new = packed(theme).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, data::FILE))?;
     let read = |name: &str| std::fs::read(folder.join(name)).ok().filter(|_| keep);
     let before = ["theme.ini", "graphtheme.ini"].map(|n| (n, read(n)));
     if !keep { remove(dir)?; }
     std::fs::create_dir_all(&folder)?;
-    for f in crate::zip::entries(THEMES[theme].1) {
+    for f in crate::zip::entries(&new) {
         // No theme has folders, so a path is a mistake.
         if f.name.contains(['/', '\\', ':']) { continue; }
         if let Some(data) = f.read() { std::fs::write(folder.join(&f.name), data)?; }
@@ -675,9 +777,12 @@ pub fn remove(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The archive of a theme.
+pub fn packed(theme: usize) -> Option<Vec<u8>> { data::read(&format!("{}.zip", THEMES[theme])) }
+
 /// A file of a theme that is not installed.
 pub fn preview(theme: usize, file: &str) -> Option<Vec<u8>> {
-    crate::zip::entries(THEMES[theme].1).iter().find(|f| f.name.eq_ignore_ascii_case(file))?.read()
+    crate::zip::entries(&packed(theme)?).iter().find(|f| f.name.eq_ignore_ascii_case(file))?.read()
 }
 
 pub fn save(theme: &Path, skin: &Skin) -> std::io::Result<()> {
