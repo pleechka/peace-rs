@@ -3087,6 +3087,51 @@ fn config_txt_is_set_up() {
     w.close();
 }
 
+/// The uninstaller of Peace takes `peace.txt` away and empties `config.txt`, but the window still shows its last configuration.
+#[test]
+fn the_equalizer_works_after_peace_was_uninstalled() {
+    let mut w = Window::open("after peace");
+    w.choose("Rock");
+    w.close();
+    let right = w.read("peace.txt");
+    assert!(right.contains("Filter 6: ON PK Fc 333 Hz Gain -7 dB"), "{right}");
+    let take_away = |w: &Window, empty: bool| {
+        if empty { fs::write(w.dir.join("peace.txt"), "").unwrap(); } else { fs::remove_file(w.dir.join("peace.txt")).unwrap(); }
+        fs::write(w.dir.join("config.txt"), "").unwrap();
+    };
+    for empty in [false, true] {
+        // Before the start.
+        take_away(&w, empty);
+        w.start("English");
+        w.app(|a| { a.set_up(); a.take_effect(); });
+        w.close();
+        assert_eq!((w.read("peace.txt"), w.read("config.txt").as_str()), (right.clone(), "Include: peace.txt\r\n"));
+        // While the window is open. It notices when somebody comes back to it.
+        w.start("English");
+        take_away(&w, empty);
+        win::send(w.h, WM_ACTIVATE, 1, 0);
+        w.close();
+        assert_eq!((w.read("peace.txt"), w.read("config.txt").as_str()), (right.clone(), "Include: peace.txt\r\n"));
+    }
+    // A file that is right isn't written again.
+    let time = |w: &Window| fs::metadata(w.dir.join("peace.txt")).unwrap().modified().unwrap();
+    let before = time(&w);
+    w.start("English");
+    w.app(|a| a.take_effect());
+    win::send(w.h, WM_ACTIVATE, 1, 0);
+    w.close();
+    assert_eq!(time(&w), before);
+    // Whoever switched it off finds it switched off.
+    w.start("English");
+    w.app(|a| a.state.set_on(false));
+    w.close();
+    take_away(&w, false);
+    w.start("English");
+    w.app(|a| a.take_effect());
+    w.close();
+    assert!(!w.read("peace.txt").contains("Filter"));
+}
+
 #[test]
 fn settings_keep_letters_of_every_alphabet() {
     use crate::store::Store;

@@ -146,6 +146,9 @@ impl Store {
         if there { Included::Ready } else if words.is_empty() || words == EXAMPLE { Included::Free } else { Included::Taken }
     }
 
+    /// Whether there are no commands for Equalizer APO at all.
+    pub fn emptied(&self) -> bool { fs::read(self.dir.join("peace.txt")).map_or(true, |b| b.is_empty()) }
+
     /// Makes Equalizer APO read `peace.txt` and nothing else. What was there is kept in another file.
     pub fn include(&self) -> std::io::Result<()> {
         let file = self.dir.join("config.txt");

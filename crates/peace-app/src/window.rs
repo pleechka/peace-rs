@@ -903,6 +903,7 @@ impl App {
             WM_TIMER if w == MEASURE_TIMER => self.measure_step(),
             WM_ACTIVATE if w as u16 != 0 => {
                 self.check_original();
+                self.keep_effect();
                 return None;
             }
             WM_SIZE | WM_SHOWWINDOW => {
@@ -1771,8 +1772,19 @@ impl App {
         if self.state.store.live { let _ = self.keep_copies(); }
         self.listen();
         self.start_midi();
-        // The commands were taken away at the end.
-        if self.state.settings.number("General", "Empty on Leave", 0.0) == 1.0 { self.state.send(); }
+        self.take_effect();
+    }
+
+    /// Equalizer APO shall do what the window shows from the start. Its file can be gone or empty,
+    /// after Peace was uninstalled for example. A file that is right already stays untouched.
+    pub fn take_effect(&mut self) { if self.state.store.dir.is_dir() { self.state.send(); } }
+
+    /// The same when somebody takes the files away while the window is open.
+    pub fn keep_effect(&mut self) {
+        if self.quiet && self.answers.is_none() || !self.state.allowed() { return; }
+        let free = self.state.store.included() == store::Included::Free;
+        if free { if let Err(e) = self.state.store.include() { crate::log::write(format_args!("config.txt: {e}")); } }
+        if free || self.state.store.emptied() { self.take_effect(); }
     }
 
     /// Every half second: moves the pre amplifying of a copy of the settings, then reports and ends.
