@@ -1,0 +1,67 @@
+name: Release
+
+# Builds the setup for a release, so that everybody can see which source it comes from.
+# Start it by hand to try it. A tag like v1.2.3 also signs the setup, once SignPath has accepted the project.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    # Somebody has to approve the signature within an hour.
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc -V && windres --version | head -1
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked -p peace-app
+      - name: Name the setup
+        id: setup
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; fi
+          mkdir setup && cp target/release/peace-rs.exe "setup/peace-rs-$version-setup.exe"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Describe the setup
+        shell: pwsh
+        run: |
+          Get-ChildItem setup | ForEach-Object { $_.VersionInfo | Format-List ProductName, ProductVersion, FileVersion, OriginalFilename }
+          Get-ChildItem setup | Get-FileHash -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        id: unsigned
+        with:
+          name: setup-unsigned
+          path: setup/
+      - name: Sign
+        if: github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION != ''
+        id: sign
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION }}
+          project-slug: peace-rs
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.setup.outputs.version }}"
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outcome == 'success'
+        with:
+          name: setup-signed
+          path: signed/

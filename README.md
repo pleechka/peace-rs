@@ -116,7 +116,7 @@ If you already use Peace, close it first. Your presets and settings show up in p
 <p align="center"><img src="docs/setup.png" alt="The setup with its basic settings" width="560"></p>
 
 > [!IMPORTANT]
-> The setup isn't signed, because a certificate costs money every year. Windows may say that it protected your PC. If you trust the file, choose *More info* and then *Run anyway*. Every release lists its SHA-256, and the source is right here.
+> The setup isn't signed yet (see the [code signing policy](#code-signing-policy)). Windows may say that it protected your PC. If you trust the file, choose *More info* and then *Run anyway*. Every release lists its SHA-256, and the source is right here.
 
 To get rid of it again, use *Installed apps* in Windows or the *Uninstall* page of the setup. Your presets stay unless you tick them.
 
@@ -185,6 +185,23 @@ cargo run --release -p peace-core --example oracle
 ## Helping out
 
 Found something that looks or sounds different from Peace? [Open an issue](https://github.com/pleechka/peace-rs/issues), ideally with the preset that shows it. Pull requests are welcome too. It would help a lot if somebody with a MIDI controller tried that part.
+
+## Privacy
+
+peace-rs has no accounts, telemetry or ads. It never sends your presets, your settings or anything about your devices. There are only two things it asks for on its own:
+
+- **GitHub**, at the start (or once a day, if you prefer): is there a newer version? It gets downloaded only when you press the button.
+- **SourceForge**, when you open the list of headphones: are there newer equalizations? If so, they are downloaded.
+
+As with any download, these sites see your IP address (privacy statements of [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement) and [SourceForge](https://slashdotmedia.com/privacy-statement/)). Untick *Check for a newer Peace-rs version* in the settings and both stop.
+
+## Code signing policy
+
+**No release is signed yet.** The plan is to apply to the SignPath Foundation, which signs open source programs for free. If they accept peace-rs, this will apply: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Who:** [pleechka](https://github.com/pleechka) writes and reviews the code, and approves every signature by hand.
+- **What:** only the setup, which is also the program. After 1.0.0, [GitHub builds it](.github/workflows/release.yml) from the source in this repository.
+- **Your data:** see [Privacy](#privacy).
 
 ## Credits and license
 
