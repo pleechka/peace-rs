@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/peace-core", "crates/peace-app"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 # Port of Peace 1.7.0.12 by P.E. Verbeek, listed as GPLv2 on SourceForge.
 license = "GPL-2.0-only"
