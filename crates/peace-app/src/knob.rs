@@ -175,6 +175,11 @@ fn turned(start: f64, dy: i32, low: f64, high: f64, step: f64, exponential: bool
     round((start + delta).clamp(low, high), snap)
 }
 
+/// Puts a value into a text, also in feet if it is in metres.
+pub fn fill(text: &str, v: f64) -> String {
+    text.replace("%v", &num::text(v)).replace("%c", &num::text(round(v * 3.28084, 0.1)))
+}
+
 /// The nearest multiple of `step`, without the dust of binary fractions.
 fn round(v: f64, step: f64) -> f64 {
     let v = step * (v / step).round();
@@ -194,7 +199,7 @@ impl Knob {
     /// Updates the text below and the hint.
     fn describe(&self, h: HWND) {
         let v = match self.setup.kind { Kind::Dial { step, exponential, .. } => round(self.result(), if exponential { 1.0 } else { step }), _ => self.value };
-        let fill = |text: &str| text.replace("%v", &num::text(v)).replace("%c", &num::text(round(v * 3.28084, 0.1)));
+        let fill = |text: &str| fill(text, v);
         if !self.setup.text.is_empty() { win::set_text(self.setup.label, &fill(self.setup.text)); }
         // SAFETY: the text outlives the call.
         unsafe {

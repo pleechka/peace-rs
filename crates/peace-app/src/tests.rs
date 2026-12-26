@@ -1855,6 +1855,79 @@ fn tight_texts(panel: HWND, fonts: &win::Fonts) -> Vec<String> {
     tight
 }
 
+/// Texts of a window that are cut off, or that touch another text or control. Measures what is really drawn.
+fn touching(panel: HWND) -> Vec<String> {
+    use windows::Win32::Graphics::Gdi::*;
+    let inner = win::client(panel);
+    // What the control covers, what its text covers, its name and its number.
+    let shown: Vec<(RECT, Option<RECT>, String, i32)> = win::children(panel).into_iter().filter(|h| win::style(*h) & WS_VISIBLE.0 != 0).filter_map(|h| {
+        let (r, class, text, style) = (win::area_in(panel, h), crate::skin::class(h), win::text(h), win::style(h));
+        // SAFETY: plain window call.
+        let id = unsafe { GetDlgCtrlID(h) };
+        let name = if text.is_empty() { format!("{class} {id}") } else { text.clone() };
+        if !matches!(class.as_str(), "Static" | "Button") { return Some((r, None, name, id)); }
+        // Lines and empty cells.
+        if text.is_empty() { return None; }
+        let (wide, mut d) = (r.right - r.left, RECT { right: r.right - r.left, ..Default::default() });
+        // SAFETY: the device context is released with its old font.
+        unsafe {
+            let dc = GetDC(None);
+            let old = SelectObject(dc, HGDIOBJ(win::send(h, WM_GETFONT, 0, 0) as _));
+            let wrap = if class == "Static" && r.bottom - r.top > 26 { DT_WORDBREAK } else { DT_SINGLELINE };
+            DrawTextW(dc, &mut text.encode_utf16().collect::<Vec<_>>(), &mut d, DT_CALCRECT | wrap | if class == "Static" { DT_NOPREFIX } else { DT_LEFT });
+            SelectObject(dc, old);
+            ReleaseDC(None, dc);
+        }
+        let (check, push) = (class == "Button" && style & 0xF == 3, class == "Button" && style & 0xF != 3);
+        let x = r.left + if check { 16 } else { match if push { 1 } else { style & 3 } { 1 => (wide - d.right) / 2, 2 => wide - d.right, _ => 0 } };
+        let y = r.top + if class == "Button" { (r.bottom - r.top - d.bottom) / 2 } else { 0 };
+        let drawn = RECT { left: x, top: y, right: x + d.right, bottom: y + d.bottom };
+        Some((r, Some(drawn), name, id))
+    }).collect();
+    let mut found = Vec::new();
+    let fonts = win::Fonts::new(8.5, "");
+    for h in win::children(panel).into_iter().filter(|h| crate::skin::class(*h) == "ComboBox") {
+        let (text, r) = (win::text(h), win::area_in(panel, h));
+        // The arrow and the border take 26 pixels.
+        if fonts.width(&text, crate::layout::Font::Normal) + 26 > r.right - r.left { found.push(format!("the list {text} is cut off")); }
+    }
+    for (i, (r, drawn, name, id)) in shown.iter().enumerate() {
+        let Some(d) = drawn else { continue };
+        if d.left < r.left || d.right > r.right || d.bottom > r.bottom + 2 { found.push(format!("{name} is cut off by {}", (r.left - d.left).max(d.right - r.right))); }
+        if d.left < 3 || d.right > inner.right - 3 || d.bottom > inner.bottom { found.push(format!("{name} leaves the window")); }
+        for (j, (other, theirs, name2, id2)) in shown.iter().enumerate() {
+            // The two ends of a dial lie close to its round edge.
+            if i == j || *id > 10000 && id % 10000 == *id2 { continue; }
+            let hits = |o: &RECT, room: i32| d.left < o.right + room && o.left < d.right + room && d.top + 1 < o.bottom - 1 && o.top + 1 < d.bottom - 1;
+            if hits(theirs.as_ref().unwrap_or(other), 3) { found.push(format!("{name} touches {name2}")); } else if hits(other, 0) { found.push(format!("{name} is covered by {name2}")); }
+        }
+    }
+    found
+}
+
+#[test]
+fn nothing_touches_in_the_effects_windows() {
+    use crate::window::effects::effect_id::*;
+    let w = Window::open("effects room");
+    let mut found = Vec::new();
+    for (language, _) in crate::lang::LANGUAGES {
+        w.app(|a| { a.texts = crate::lang::Texts::new(language); a.open_effects(); });
+        for button in [SURROUND, FILL, SETTINGS, DETAILS] { w.press(Kind::Effects, button); }
+        for (kind, id) in [(Kind::Effects, HELP), (Kind::Surround, HELP), (Kind::Upmix, HELP), (Kind::EffectSettings, CLOSE), (Kind::Routing, HELP)] {
+            let panel = win::parent(w.part(kind, id));
+            found.extend(touching(panel).into_iter().map(|t| format!("{language} {kind:?}: {t}")));
+            println!("{language} {kind:?} is {} wide", win::client(panel).right);
+            // In English everything stays where Peace has it.
+            if *language == "English" && kind == Kind::Effects {
+                let usual = w.app(|a| a.effect_knobs());
+                for s in usual.iter().flatten() { let r = win::area_in(panel, w.part(kind, s.id)); assert_eq!((r.left, r.top), s.at, "{}", s.title); }
+            }
+        }
+        for kind in [Kind::Routing, Kind::EffectSettings, Kind::Upmix, Kind::Surround, Kind::Effects] { w.app(|a| a.close_panel(kind)); }
+    }
+    assert!(found.is_empty(), "{}\n{}", found.len(), found.join("\n"));
+}
+
 #[test]
 fn the_look_windows_have_room_in_every_language() {
     let w = Window::open("look room");

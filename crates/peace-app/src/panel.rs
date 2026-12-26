@@ -92,6 +92,106 @@ pub struct Panel {
     shown: RefCell<HashMap<u16, Box<Shown>>>,
 }
 
+/// A knob or switch with its texts, placed like in Peace's knob library.
+pub struct Spot {
+    pub id: u16,
+    pub at: (i32, i32),
+    pub kind: Knob,
+    pub default: f64,
+    pub title: &'static str,
+    pub hint: String,
+    /// What is at the left and at the right end.
+    pub ends: (String, String),
+    /// Below: the middle of a switch, or how a dial shows its value.
+    pub text: &'static str,
+}
+
+impl Spot {
+    /// Title, left end, right end and the text below: the area of each, across measured from the knob, and how it is aligned.
+    /// No area is larger than its text, or it would cover the texts of the next knob.
+    fn parts(&self, fonts: &Fonts) -> [(RECT, u32, String); 4] {
+        const SIZE: f64 = 8.5;
+        const GAP: f64 = 6.0;
+        const LEFT: u32 = 0;
+        const CENTER: u32 = 1;
+        const RIGHT: u32 = 2;
+        // The place of a text: its left end, its middle or its right end.
+        let part = |x: f64, y: f64, align: u32, text: String, font: Font| {
+            let w = fonts.width(&text, font) + 2;
+            let left = (x - w as f64 * align as f64 / 2.0).round() as i32;
+            let top = (self.at.1 as f64 + y) as i32;
+            (RECT { left, top, right: left + w, bottom: top + if font == Font::Normal { 14 } else { 13 } }, align, text)
+        };
+        let title = |middle: f64| part(middle, -GAP - 1.2 * SIZE, CENTER, self.title.into(), Font::Normal);
+        let (left, right) = (self.ends.0.clone(), self.ends.1.clone());
+        match self.kind {
+            Knob::Switch { .. } => {
+                let (w, h) = (knob::SWITCH.0 as f64, knob::SWITCH.1 as f64);
+                let at = h / 2.0 - 0.8 * SIZE;
+                [title(w / 2.0), part(3.0 - GAP, at, RIGHT, left, Font::Small), part(w + GAP, at, LEFT, right, Font::Small),
+                    part(w / 2.0, h + GAP - 0.2 * SIZE, CENTER, self.text.into(), Font::Small)]
+            }
+            Knob::Dial { low, high, step, angle, .. } => {
+                let half = knob::DIAL as f64 / 2.0;
+                let (sin, cos) = (angle as f64 - 90.0).to_radians().sin_cos();
+                let at = half - SIZE * (210.0 - angle as f64) / 180.0 + (half + GAP) * sin;
+                let away = half + (half + GAP) * cos - SIZE / 3.0;
+                // As wide as the longest value. Peace has it three pixels higher, where it cuts off the g and p of the ends.
+                let value = [low, low + step, self.default, high - step, high].map(|v| knob::fill(self.text, v)).into_iter().max_by_key(|t| fonts.width(t, Font::Small)).unwrap_or_default();
+                [title(half), part(2.0 * half - away - 2.0, at, RIGHT, left, Font::Small), part(away + 3.0, at, LEFT, right, Font::Small),
+                    part(half + 1.0, 2.0 * half + GAP - 0.2 * SIZE + 3.0, CENTER, value, Font::Small)]
+            }
+        }
+    }
+
+    /// All it takes up, across measured from the knob.
+    pub fn areas(&self, fonts: &Fonts) -> Vec<RECT> {
+        let (w, h) = match self.kind { Knob::Switch { .. } => knob::SWITCH, Knob::Dial { .. } => (knob::DIAL, knob::DIAL) };
+        let own = RECT { left: 0, top: self.at.1, right: w, bottom: self.at.1 + h };
+        self.parts(fonts).into_iter().filter(|p| !p.2.is_empty()).map(|p| p.0).chain([own]).collect()
+    }
+}
+
+/// Things side by side: where each of them wants to be, and the areas it takes up, across measured from there.
+pub type Row = Vec<(i32, Vec<RECT>)>;
+
+/// Room between two texts, and between a text and the edge of the window.
+const ROOM: i32 = 6;
+
+/// How far `b` has to be from `a` on its left so that nothing touches.
+fn apart(a: &[RECT], b: &[RECT]) -> Option<i32> {
+    a.iter().flat_map(|a| b.iter().filter(|b| a.top < b.bottom && b.top < a.bottom).map(|b| a.right + ROOM - b.left)).max()
+}
+
+/// Moves everything to the right that is too near to its left neighbours or to the edge. Returns where the row ends.
+fn push(row: &mut Row) -> i32 {
+    let mut end = 0;
+    for i in 0..row.len() {
+        let (before, rest) = row.split_at_mut(i);
+        let (x, areas) = &mut rest[0];
+        *x = (*x).max(ROOM - areas.iter().map(|r| r.left).min().unwrap_or(0));
+        for (other, theirs) in before { if let Some(d) = apart(theirs, areas) { *x = (*x).max(*other + d); } }
+        end = end.max(*x + areas.iter().map(|r| r.right).max().unwrap_or(0) + ROOM);
+    }
+    end
+}
+
+/// The width a row needs at least.
+pub fn least(row: &Row) -> i32 {
+    push(&mut row.iter().map(|(_, areas)| (i32::MIN, areas.clone())).collect())
+}
+
+/// Moves things apart that would touch. Nothing moves without need. The row has to fit into the width.
+pub fn spread(row: &mut Row, width: i32) {
+    push(row);
+    for i in (0..row.len()).rev() {
+        let (rest, after) = row.split_at_mut(i + 1);
+        let (x, areas) = &mut rest[i];
+        *x = (*x).min(width - ROOM - areas.iter().map(|r| r.right).max().unwrap_or(0));
+        for (other, theirs) in after { if let Some(d) = apart(areas, theirs) { *x = (*x).min(*other - d); } }
+    }
+}
+
 /// The content of a field that is painted.
 pub enum Shown { Nothing, Color(u32), Picture(Rc<Picture>) }
 
@@ -343,41 +443,18 @@ impl Panel {
         h
     }
 
-    /// A knob or switch with its texts, placed like in Peace's knob library.
-    pub fn knob(&self, id: u16, (x, y): (i32, i32), kind: Knob, default: f64, title: &str, hint: &str, (left, right): (&str, &str), text: &'static str, wide: bool) {
-        const SIZE: f64 = 8.5;
-        const GAP: f64 = 6.0;
-        const RIGHT: u32 = 2;
-        const CENTER: u32 = 1;
-        let (fx, fy) = (x as f64, y as f64);
-        let small = |part: usize, x: f64, y: f64, w: i32, align: u32, text: &str| {
-            // No wider than the text, or it would cover the texts of the next knob.
-            let fit = if part == 3 { w } else { self.fonts.width(text, Font::Small) + 2 };
-            let (x, w) = (if align == RIGHT { x + (w - fit) as f64 } else { x }, fit);
-            self.add(id + PARTS[part], win::STATIC, (x as i32, y as i32, w, 13), 0x100 | align, 0, Font::Small, text, "")
-        };
-        let label = match kind {
-            Knob::Switch { .. } => {
-                let (w, h) = (knob::SWITCH.0 as f64, knob::SWITCH.1 as f64);
-                self.add(id + PARTS[0], win::STATIC, ((fx + w / 2.0 - 60.0) as i32, (fy - GAP - 1.2 * SIZE) as i32, 120, 17), 0x101, 0, Font::Normal, title, "");
-                let at = fy + h / 2.0 - 0.8 * SIZE;
-                if !left.is_empty() { small(1, fx - GAP - 50.0 + 3.0, at, 50, RIGHT, left); }
-                if !right.is_empty() { small(2, fx + w + GAP, at, 50, 0, right); }
-                if text.is_empty() { HWND::default() } else { small(3, fx + w / 2.0 - 60.0, fy + h + GAP - 0.2 * SIZE, 120, CENTER, text) }
-            }
-            Knob::Dial { angle, .. } => {
-                let half = knob::DIAL as f64 / 2.0;
-                self.add(id + PARTS[0], win::STATIC, ((fx + half - 67.0) as i32, (fy - GAP - 1.2 * SIZE) as i32, 134, 17), 0x101, 0, Font::Normal, title, "");
-                let (sin, cos) = (angle as f64 - 90.0).to_radians().sin_cos();
-                let at = fy + half - SIZE * (210.0 - angle as f64) / 180.0 + (half + GAP) * sin;
-                if !left.is_empty() { small(1, -2.0 + fx + SIZE / 3.0 - 70.0 + half - (half + GAP) * cos, at, 70, RIGHT, left); }
-                if !right.is_empty() { small(2, 3.0 + fx + half - SIZE / 3.0 + (half + GAP) * cos, at, 70, 0, right); }
-                let w = if wide { 134 } else { 70 };
-                small(3, 1.0 + fx + half - w as f64 / 2.0, fy + 2.0 * half + GAP - 0.2 * SIZE, w, CENTER, "")
-            }
-        };
-        let text = if matches!(kind, Knob::Switch { .. }) { "" } else { text };
-        knob::create(self.hwnd, id, (x, y), knob::Setup { kind, default, hint: hint.into(), text, label, tips: self.tips });
+    pub fn knob(&self, s: &Spot) {
+        let mut label = HWND::default();
+        for (i, (r, align, text)) in s.parts(&self.fonts).into_iter().enumerate() {
+            // The value of a dial is filled in later.
+            let value = i == 3 && matches!(s.kind, Knob::Dial { .. });
+            if text.is_empty() { continue; }
+            let font = if i == 0 { Font::Normal } else { Font::Small };
+            let h = self.add(s.id + PARTS[i], win::STATIC, (s.at.0 + r.left, r.top, r.right - r.left, r.bottom - r.top), 0x100 | align, 0, font, if value { "" } else { &text }, "");
+            if value { label = h; }
+        }
+        let text = if matches!(s.kind, Knob::Switch { .. }) { "" } else { s.text };
+        knob::create(self.hwnd, s.id, s.at, knob::Setup { kind: s.kind, default: s.default, hint: s.hint.clone(), text, label, tips: self.tips });
     }
 
     pub fn width(&self, text: &str) -> i32 {

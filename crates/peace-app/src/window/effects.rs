@@ -1,6 +1,6 @@
 //! The effects panel and the windows that open from it.
 use super::*;
-use crate::{knob::{self, Kind as Knob}, panel::{Event, Kind, Panel, KNOB, SCROLL}};
+use crate::{knob::{self, Kind as Knob}, panel::{self, Event, Kind, Panel, Row, Spot, KNOB, SCROLL}};
 use peace_core::{model::{Config, Effects, Surround}, routing::{self, CHANNELS}};
 
 macro_rules! ids { ($($n:ident)*) => { ids!(@ 100u16; $($n)*); }; (@ $v:expr; $n:ident $($r:ident)*) => { pub const $n: u16 = $v; ids!(@ $v + 1; $($r)*); }; (@ $v:expr;) => {}; }
@@ -207,74 +207,112 @@ impl App {
         unsafe { ShellExecuteW(Some(self.hwnd), None, w!("hh.exe"), &HSTRING::from(format!("{}::/{page}", file.display())), None, SW_SHOWNORMAL); }
     }
 
-    pub fn open_effects(&mut self) {
-        self.open_panel(Kind::Effects, self.texts.get(4100), (850, 480), |a, p| {
-            let t = |n| a.texts.get(n);
-            let l = &a.state.limits;
-            let k = |id, at, kind, default, title, ends: (u16, u16), text: u16| {
-                let end = |n| if n == 0 { "" } else { t(n) };
-                p.knob(id, at, kind, default, t(title), t(title + 1), (end(ends.0), end(ends.1)), if text == 0 { "" } else { t(text) }, false);
-            };
-            // Knobs with numbers at their ends.
-            let v = |id, at, kind: Knob, default, title: u16, unit: &str, text| {
-                let Knob::Dial { low, high, .. } = kind else { return };
-                let end = |v: f64| format!("{}{unit}", num::text(v));
-                p.knob(id, at, kind, default, t(title), t(title + 1), (&end(low), &end(high)), text, false);
-            };
-            // Dials with words at their ends.
-            let d = |id, at, kind, default, title: u16, ends: (u16, u16)| p.knob(id, at, kind, default, t(title), t(title + 1), (t(ends.0), t(ends.1)), "%v", false);
-            k(WHEN, (45, 30), PLAIN, 0.0, 4490, (4242, 4243), 0);
-            k(REVERSE, (175, 30), GREEN3, 0.0, 4220, (4104, 4242), 4243);
-            k(SWAP, (300, 30), GREEN3, 0.0, 4660, (4662, 4664), 4663);
-            d(BALANCE, (440, 20), dial(-1.0, 1.0, 0.02), 0.0, 4180, (4106, 4107));
-            v(BALANCE_AMP, (550, 20), dial(1.0, 2.0, 0.01), 1.0, 4185, "", "%v");
-            d(SPATIAL, (660, 25), dial(-1.0, 1.0, 0.02), 0.0, 4200, (4108, 4109));
-            k(SPATIAL_SETUP, (765, 30), PLAIN, 0.0, 4210, (4212, 4213), 0);
-            v(BASS, (50, 100), dial(-20.0, 20.0, 0.1), 0.0, 4540, " dB", "%v dB");
-            v(BASS_FREQ, (160, 100), dial(0.0, 10000.0, 5.0), l.bass_freq, 4560, " Hz", "%v Hz");
-            k(BASS_TARGET, (265, 100), PLAIN, 0.0, 4580, (4582, 4583), 0);
-            v(TREBLE, (410, 100), dial(-20.0, 20.0, 0.1), 0.0, 4600, " dB", "%v dB");
-            v(TREBLE_FREQ, (520, 100), dial(500.0, 20000.0, 20.0), l.treble_freq, 4620, " Hz", "%v Hz");
-            d(DAMPEN_LEFT, (650, 110), dial(0.0, 1.0, 0.01), 1.0, 4140, (4142, 4143));
-            d(DAMPEN_RIGHT, (760, 110), dial(0.0, 1.0, 0.01), 1.0, 4160, (4162, 4163));
-            k(UPMIX, (45, 190), GREEN3, 0.0, 4260, (4104, 4105), 4262);
-            k(UPMIX_WAY, (165, 190), PLAIN, 0.0, 4265, (4267, 4268), 0);
-            k(DOWNMIX, (300, 190), GREEN3, 0.0, 4280, (4104, 4283), 4282);
-            k(DOWNMIX_WAY, (420, 190), PLAIN, 0.0, 4300, (4302, 4303), 0);
-            v(DELAY, (530, 190), dial(0.0, 2000.0, 10.0), 0.0, 4440, " ms", "%v ms");
-            let shift = |id, x, title: u16, ends: (u16, u16)| p.knob(id, (x, 190), SHIFT, 0.0, t(title), &format!("{}\r\n{}", t(title + 1), t(title + 2)), (t(ends.0), t(ends.1)), "%v µs", false);
-            shift(DELAY_STEREO, 640, 4460, (4106, 4107));
-            shift(DELAY_SPATIAL, 765, 4480, (4108, 4109));
+    /// Moves the knobs of a row apart if texts would touch, and spreads them over a window that had to grow.
+    fn place(&self, spots: &mut [Spot], row: &mut Row, (usual, width): (i32, i32)) {
+        for (x, _) in row.iter_mut() { *x = *x * width / usual; }
+        panel::spread(row, width);
+        for (s, (x, _)) in spots.iter_mut().zip(row) { s.at.0 = *x; }
+    }
+
+    fn row(&self, spots: &[Spot]) -> Row { spots.iter().map(|s| (s.at.0, s.areas(&self.fonts))).collect() }
+
+    /// The knobs of the effects window, row by row.
+    pub fn effect_knobs(&self) -> [Vec<Spot>; 5] {
+        let t = |n| if n == 0 { "" } else { self.texts.get(n) };
+        let l = &self.state.limits;
+        let k = |id, at, kind, default, title: u16, ends: (u16, u16), text| Spot { id, at, kind, default, title: t(title), hint: t(title + 1).into(), ends: (t(ends.0).into(), t(ends.1).into()), text: t(text) };
+        // Knobs with numbers at their ends.
+        let v = |id, at, kind: Knob, default, title: u16, unit: &str, text| {
+            let end = |v: f64| format!("{}{unit}", num::text(v));
+            let ends = match kind { Knob::Dial { low, high, .. } => (end(low), end(high)), _ => Default::default() };
+            Spot { id, at, kind, default, title: t(title), hint: t(title + 1).into(), ends, text }
+        };
+        // Dials with words at their ends.
+        let d = |id, at, kind, default, title, ends| Spot { text: "%v", ..k(id, at, kind, default, title, ends, 0) };
+        let shift = |id, x, title: u16, ends| Spot { text: "%v µs", hint: format!("{}\r\n{}", t(title + 1), t(title + 2)), ..k(id, (x, 190), SHIFT, 0.0, title, ends, 0) };
+        let count = Knob::Dial { low: 0.0, high: 5.0, step: 1.0, angle: 90.0, exponential: false, wheel: 1.0, pixels: 10.0 };
+        [vec![
+            k(WHEN, (45, 30), PLAIN, 0.0, 4490, (4242, 4243), 0),
+            k(REVERSE, (175, 30), GREEN3, 0.0, 4220, (4104, 4242), 4243),
+            k(SWAP, (300, 30), GREEN3, 0.0, 4660, (4662, 4664), 4663),
+            d(BALANCE, (440, 18), dial(-1.0, 1.0, 0.02), 0.0, 4180, (4106, 4107)),
+            v(BALANCE_AMP, (550, 18), dial(1.0, 2.0, 0.01), 1.0, 4185, "", "%v"),
+            d(SPATIAL, (660, 25), dial(-1.0, 1.0, 0.02), 0.0, 4200, (4108, 4109)),
+            k(SPATIAL_SETUP, (765, 30), PLAIN, 0.0, 4210, (4212, 4213), 0),
+        ], vec![
+            v(BASS, (50, 100), dial(-20.0, 20.0, 0.1), 0.0, 4540, " dB", "%v dB"),
+            v(BASS_FREQ, (160, 100), dial(0.0, 10000.0, 5.0), l.bass_freq, 4560, " Hz", "%v Hz"),
+            k(BASS_TARGET, (265, 100), PLAIN, 0.0, 4580, (4582, 4583), 0),
+            v(TREBLE, (410, 100), dial(-20.0, 20.0, 0.1), 0.0, 4600, " dB", "%v dB"),
+            v(TREBLE_FREQ, (520, 100), dial(500.0, 20000.0, 20.0), l.treble_freq, 4620, " Hz", "%v Hz"),
+            d(DAMPEN_LEFT, (650, 110), dial(0.0, 1.0, 0.01), 1.0, 4140, (4142, 4143)),
+            d(DAMPEN_RIGHT, (760, 110), dial(0.0, 1.0, 0.01), 1.0, 4160, (4162, 4163)),
+        ], vec![
+            k(UPMIX, (45, 190), GREEN3, 0.0, 4260, (4104, 4105), 4262),
+            k(UPMIX_WAY, (165, 190), PLAIN, 0.0, 4265, (4267, 4268), 0),
+            k(DOWNMIX, (300, 190), GREEN3, 0.0, 4280, (4104, 4283), 4282),
+            k(DOWNMIX_WAY, (420, 190), PLAIN, 0.0, 4300, (4302, 4303), 0),
+            v(DELAY, (530, 190), dial(0.0, 2000.0, 10.0), 0.0, 4440, " ms", "%v ms"),
+            shift(DELAY_STEREO, 640, 4460, (4106, 4107)),
+            shift(DELAY_SPATIAL, 765, 4480, (4108, 4109)),
+        ], vec![
             // Shown from -1 (mono) to 1 (stereo) as in Peace: the file has 0 to 1.
-            d(CROSSFEED, (50, 270), dial(-1.0, 1.0, 0.01), 1.0, 4120, (4122, 4123));
-            k(CROSSFEED_FILTER, (165, 270), GREEN3, 0.0, 4640, (4642, 4644), 4643);
-            k(FAKE, (330, 270), GREEN, 0.0, 4320, (4104, 4105), 0);
-            v(FAKE_DELAY, (440, 270), dial(0.0, 100.0, 1.0), 20.0, 4340, " ms", "%v ms");
-            v(FAKE_FREQ, (550, 270), dial(0.0, 2000.0, 10.0), 1000.0, 4360, " Hz", "%v Hz");
-            v(WIDENING, (50, 350), dial(0.0, 2.0, 0.02), 0.0, 4380, " ms", "%v ms");
-            v(EXPANDER, (160, 350), dial(0.0, 5.0, 0.05), 0.0, 4680, " ms", "%v ms");
-            v(ECHO, (290, 350), Knob::Dial { low: 0.0, high: 5.0, step: 1.0, angle: 90.0, exponential: false, wheel: 1.0, pixels: 10.0 }, 0.0, 4400, "", "%v");
-            v(ECHO_DELAY, (400, 350), dial(0.0, 1000.0, 5.0), 500.0, 4420, " ms", "%v ms");
-            k(STAGE, (530, 350), PLAIN, 0.0, 4700, (4703, 4702), 0);
-            for (id, x, y, text) in [(BALANCE_ROW, 430, 65, 4182), (BASS_ROW, 40, 145, 4545), (TREBLE_ROW, 400, 145, 4605)] {
+            d(CROSSFEED, (50, 270), dial(-1.0, 1.0, 0.01), 1.0, 4120, (4122, 4123)),
+            k(CROSSFEED_FILTER, (165, 270), GREEN3, 0.0, 4640, (4642, 4644), 4643),
+            k(FAKE, (330, 270), GREEN, 0.0, 4320, (4104, 4105), 0),
+            v(FAKE_DELAY, (440, 270), dial(0.0, 100.0, 1.0), 20.0, 4340, " ms", "%v ms"),
+            v(FAKE_FREQ, (550, 270), dial(0.0, 2000.0, 10.0), 1000.0, 4360, " Hz", "%v Hz"),
+        ], vec![
+            v(WIDENING, (50, 350), dial(0.0, 2.0, 0.02), 0.0, 4380, " ms", "%v ms"),
+            v(EXPANDER, (160, 350), dial(0.0, 5.0, 0.05), 0.0, 4680, " ms", "%v ms"),
+            v(ECHO, (290, 350), count, 0.0, 4400, "", "%v"),
+            v(ECHO_DELAY, (400, 350), dial(0.0, 1000.0, 5.0), 500.0, 4420, " ms", "%v ms"),
+            k(STAGE, (530, 350), PLAIN, 0.0, 4700, (4703, 4702), 0),
+        ]]
+    }
+
+    pub fn open_effects(&mut self) {
+        const WIDTH: i32 = 850;
+        /// What the routing table needs at the right of the last two rows.
+        const TABLE_WIDTH: i32 = 223;
+        const CHECKS: [(u16, u16, i32, u16); 3] = [(BALANCE_ROW, BALANCE, 66, 4182), (BASS_ROW, BASS, 148, 4545), (TREBLE_ROW, TREBLE, 148, 4605)];
+        let mut knobs = self.effect_knobs();
+        let mut rows = knobs.each_ref().map(|k| self.row(k));
+        // The boxes below three knobs stay with them.
+        for (_, knob, y, text) in CHECKS {
+            for (i, s) in knobs.iter().flat_map(|k| k.iter().enumerate()).filter(|(_, s)| s.id == knob) {
+                let row = if s.at.1 < 100 { 0 } else { 1 };
+                rows[row][i].1.push(RECT { left: -10, top: y + 2, right: 6 + self.fonts.width(self.texts.get(text), Font::Normal), bottom: y + 16 });
+            }
+        }
+        let side = |i: usize| if i < 3 { 0 } else { TABLE_WIDTH };
+        let width = rows.iter().enumerate().map(|(i, r)| panel::least(r) + side(i)).fold(WIDTH, i32::max);
+        for (i, (k, r)) in knobs.iter_mut().zip(&mut rows).enumerate() { self.place(k, r, (WIDTH - side(i), width - side(i))); }
+        self.open_panel(Kind::Effects, self.texts.get(4100), (width, 480), |a, p| {
+            let t = |n| a.texts.get(n);
+            for s in knobs.iter().flatten() { p.knob(s); }
+            for (id, knob, y, text) in CHECKS {
+                let x = knobs.iter().flatten().find(|s| s.id == knob).map_or(0, |s| s.at.0 - 10);
                 p.check(id, x, y, t(text), t(text + 1), a.rows[(id - BALANCE_ROW) as usize]);
             }
-            a.build_table(p);
-            let (y, wide) = (480 - 30, 132);
-            p.label(0, 10, 405, 487, t(4102));
-            p.add(0, win::STATIC, (10, 420, 487, 28), 0x100, 0, Font::Normal, t(4103), "");
+            a.build_table(p, width);
+            let y = 480 - 30;
+            // A star in front of the text shows that such an effect is on.
+            let wide = [4801, 4895].map(|n| p.width(&format!("* {}", t(n))) + 4).into_iter().fold(132, i32::max);
+            p.add(0, win::STATIC, (10, 405, width - 230, 14), 0x100, 0, Font::Normal, t(4102), "");
+            p.add(0, win::STATIC, (10, 420, width - 230, 28), 0x100, 0, Font::Normal, t(4103), "");
             p.button(HELP, 10, y, 88, t(4115), t(4116));
-            p.button(SURROUND, 850 / 2 - 100 - wide - 20, y, wide, t(4801), t(4802));
-            p.button(FILL, 850 / 2 - 100, y, wide, t(4895), t(4896));
-            p.button(SETTINGS, 850 - 3 * 98, y, 88, t(4125), t(4126));
-            p.button(RESET, 850 - 2 * 98, y, 88, t(4117), t(4118));
-            p.button(CLOSE, 850 - 98, y, 88, t(4110), t(4111));
+            p.button(SURROUND, width / 2 - 100 - wide - 20, y, wide, t(4801), t(4802));
+            p.button(FILL, width / 2 - 100, y, wide, t(4895), t(4896));
+            p.button(SETTINGS, width - 3 * 98, y, 88, t(4125), t(4126));
+            p.button(RESET, width - 2 * 98, y, 88, t(4117), t(4118));
+            p.button(CLOSE, width - 98, y, 88, t(4110), t(4111));
         });
         self.fill_effects();
     }
 
-    fn build_table(&self, p: &Panel) {
-        const X: i32 = 645;
+    fn build_table(&self, p: &Panel, width: i32) {
+        let x0 = width - 205;
         const Y: i32 = 265;
         const W: i32 = 21;
         const H: i32 = 12;
@@ -285,23 +323,28 @@ impl App {
         const CENTER: u32 = 1;
         for (row, name) in CHANNELS.iter().enumerate() {
             let y = Y + row as i32 * H;
-            cell(0, X - 20, y + 2, 20, 10, RIGHT, name, "");
-            cell(0, X + 4 + row as i32 * W, Y - H, W, H, CENTER, name, "");
+            cell(0, x0 - 20, y + 2, 20, 10, RIGHT, name, "");
+            cell(0, x0 + 4 + row as i32 * W, Y - H, W, H, CENTER, name, "");
             for column in 0..8 {
                 let hint = format!("{}->{}", t(161 + column as u16), t(161 + row as u16));
-                cell(TABLE + row as u16 * 8 + column as u16, X + 6 + column * W, y + 1, W - 2, H - 1, CENTER, "", &hint);
+                cell(TABLE + row as u16 * 8 + column as u16, x0 + 6 + column * W, y + 1, W - 2, H - 1, CENTER, "", &hint);
             }
-            cell(MUTE + row as u16, X + 6 + 8 * W, y + 1, W - 2, H - 1, CENTER, "", &format!("{} {}", t(4501), t(161 + row as u16)));
+            cell(MUTE + row as u16, x0 + 6 + 8 * W, y + 1, W - 2, H - 1, CENTER, "", &format!("{} {}", t(4501), t(161 + row as u16)));
         }
-        cell(MUTING, X + 6 + 8 * W, Y + 8 * H + 1, W - 2, H - 1, CENTER, "", t(4505));
-        cell(0, X + 4 + 8 * W, Y - H, W, 10, CENTER, t(4502), "");
-        for row in 0..=8 { line(X + 4, Y + row * H, 9 * W + 2, 1, 0x10); }
-        for column in 0..8 { line(X + 4 + column * W, Y, 1, 8 * H + 3, 0x11); }
-        for column in [8, 9] { line(X + 4 + column * W, Y, 1, 9 * H + 3, 0x11); }
-        line(X + 4 + 8 * W, Y + 9 * H, W + 3, 1, 0x10);
-        p.label(0, X + 5, Y + 8 * H + 2, W * 15 / 2, t(4500));
-        p.button(DETAILS, X + 2, Y + H * 8 + 30, 88, t(4510), t(4511));
-        p.button(CLEAR, 850 - 98, Y + H * 8 + 30, 88, t(4520), t(4521));
+        cell(MUTING, x0 + 6 + 8 * W, Y + 8 * H + 1, W - 2, H - 1, CENTER, "", t(4505));
+        // A word that is too long for its column stands above the other names.
+        let long = self.fonts.width(t(4502), Font::Tiny) + 2;
+        if long <= W + 6 { cell(0, x0 + 4 + 8 * W + (W - long) / 2, Y - H, long, 11, CENTER, t(4502), "") } else { cell(0, x0 + 4 + 9 * W - long, Y - 2 * H, long, 11, RIGHT, t(4502), "") };
+        for row in 0..=8 { line(x0 + 4, Y + row * H, 9 * W + 2, 1, 0x10); }
+        for column in 0..8 { line(x0 + 4 + column * W, Y, 1, 8 * H + 3, 0x11); }
+        for column in [8, 9] { line(x0 + 4 + column * W, Y, 1, 9 * H + 3, 0x11); }
+        line(x0 + 4 + 8 * W, Y + 9 * H, W + 3, 1, 0x10);
+        // A long text gets two lines and a little more room at its left.
+        let (x, w) = if p.width(t(4500)) <= W * 15 / 2 { (x0 + 5, W * 15 / 2) } else { (x0 - 20, 20 + 8 * W) };
+        p.add(0, win::STATIC, (x, Y + 8 * H + 2, w, 27), 0x100, 0, Font::Normal, t(4500), "");
+        let wide = |n| (p.width(t(n)) + 4).max(88);
+        p.button(DETAILS, x0 + 2, Y + H * 8 + 30, wide(4510), t(4510), t(4511));
+        p.button(CLEAR, width - 10 - wide(4520), Y + H * 8 + 30, wide(4520), t(4520), t(4521));
     }
 
     fn open_routing(&mut self) {
@@ -327,23 +370,31 @@ impl App {
     }
 
     fn open_surround(&mut self) {
-        self.open_panel(Kind::Surround, self.texts.get(4800), (800, 415), |a, p| {
+        const WIDTH: i32 = 800;
+        let t = |n| self.texts.get(n);
+        let switch = |id, y, title| Spot { id, at: (45, y), kind: GREEN, default: 0.0, title: t(title), hint: t(title + 1).into(), ends: (t(4104).into(), t(4105).into()), text: "" };
+        let v = |id, x, low: f64, high: f64, default, step, title: u16, unit: &str, text| {
+            Spot { id, at: (x, 50), kind: dial(low, high, step), default, title: t(title), hint: t(title + 1).into(), ends: (format!("{low}{unit}"), format!("{high}{unit}")), text }
+        };
+        let mut knobs = vec![
+            switch(SURROUND_ON, 50, 4810),
+            switch(SURROUND_WAY, 100, 4812),
+            v(FRONT_DELAY, 170, 0.0, 20.0, 9.0, 0.1, 4815, " ms", "%v ms"),
+            v(SUB_DELAY, 270, 0.0, 20.0, 8.0, 0.1, 4820, " ms", "%v ms"),
+            v(PRESERVER, 400, 10.0, 1000.0, 350.0, 10.0, 4840, " Hz", "%v Hz"),
+            v(FRONT_WIDTH, 530, 0.0, 1.0, 0.0, 0.01, 4845, "", "%v"),
+            v(SIDE_WIDTH, 630, 0.0, 1.0, 0.4, 0.01, 4850, "", "%v"),
+            v(REAR_WIDTH, 730, 0.0, 1.0, 0.6, 0.01, 4855, "", "%v"),
+        ];
+        let mut row = self.row(&knobs);
+        let width = panel::least(&row).max(WIDTH);
+        self.place(&mut knobs, &mut row, (WIDTH, width));
+        self.open_panel(Kind::Surround, t(4800), (width, 415), |a, p| {
             let t = |n| a.texts.get(n);
             p.label(0, 10, 8, 0, t(4803));
-            let y = 50;
-            p.knob(SURROUND_ON, (45, y), GREEN, 0.0, t(4810), t(4811), (t(4104), t(4105)), "", false);
-            p.knob(SURROUND_WAY, (45, y + 50), GREEN, 0.0, t(4812), t(4813), (t(4104), t(4105)), "", false);
-            let v = |id, x, low: f64, high: f64, default, step, title: u16, unit: &str, text| {
-                p.knob(id, (x, y), dial(low, high, step), default, t(title), t(title + 1), (&format!("{low}{unit}"), &format!("{high}{unit}")), text, false);
-            };
-            v(FRONT_DELAY, 170, 0.0, 20.0, 9.0, 0.1, 4815, " ms", "%v ms");
-            v(SUB_DELAY, 270, 0.0, 20.0, 8.0, 0.1, 4820, " ms", "%v ms");
-            v(PRESERVER, 400, 10.0, 1000.0, 350.0, 10.0, 4840, " Hz", "%v Hz");
-            v(FRONT_WIDTH, 530, 0.0, 1.0, 0.0, 0.01, 4845, "", "%v");
-            v(SIDE_WIDTH, 630, 0.0, 1.0, 0.4, 0.01, 4850, "", "%v");
-            v(REAR_WIDTH, 730, 0.0, 1.0, 0.6, 0.01, 4855, "", "%v");
+            for s in &knobs { p.knob(s); }
             for group in 0..3u16 {
-                let left = 9 + group as i32 * (8 * 31 + 20);
+                let left = 9 + (width - WIDTH) / 2 + group as i32 * (8 * 31 + 20);
                 let title = 4825 + 5 * group;
                 p.add(DELAY_TITLES + group, win::STATIC, (left, 130, 8 * 31, 15), 1, 0, Font::Normal, t(title), "");
                 for i in 0..8u16 {
@@ -357,39 +408,58 @@ impl App {
             }
             let y = 415 - 33;
             p.button(HELP, 10, y, 88, t(4985), t(4986));
-            p.label(0, 108, 415 - 35, 0, "Surround effect created by Alex Gromov");
+            let made_by = "Surround effect created by Alex Gromov";
+            p.add(0, win::STATIC, (108, 415 - 35, p.width(made_by), 14), 0x100, 0, Font::Normal, made_by, "");
             p.link(SITE, 108, 415 - 20, "https://sourceforge.net/projects/stereo-to-7-1-converter", "");
-            p.button(RESET, 800 - 196, y, 88, t(4990), t(4991));
-            p.button(CLOSE, 800 - 98, y, 88, t(4995), t(4996));
+            p.button(RESET, width - 196, y, 88, t(4990), t(4991));
+            p.button(CLOSE, width - 98, y, 88, t(4995), t(4996));
         });
         self.fill_effects();
     }
 
     fn open_upmix(&mut self) {
-        self.open_panel(Kind::Upmix, self.texts.get(4900), (470, 190), |a, p| {
+        const WIDTH: i32 = 470;
+        let t = |n| self.texts.get(n);
+        let k = |id, at, kind, default, title: u16, ends: (u16, u16), text| Spot { id, at, kind, default, title: t(title), hint: t(title + 1).into(), ends: (t(ends.0).into(), t(ends.1).into()), text };
+        let mut above = vec![k(FILL_ON, (55, 40), GREEN, 0.0, 4903, (4104, 4105), ""), k(FILL_WAY, (350, 40), PLAIN, 0.0, 4907, (4267, 4268), "")];
+        let mut below = vec![
+            k(FILL_BASS, (60, 100), dial(0.0, 1.0, 0.01), 1.0, 4925, (4930, 4931), "%v"),
+            k(FRONT_REAR, (200, 100), dial(-20.0, 20.0, 0.1), 0.0, 4915, (4917, 4918), "%vm %cft"),
+            k(LEFT_RIGHT, (330, 100), dial(-20.0, 20.0, 0.1), 0.0, 4921, (4923, 4924), "%vm %cft"),
+        ];
+        // The list between the two switches, with room for its arrow.
+        let wide = (self.fonts.width(t(4913), Font::Normal) + 30).max(110);
+        let list = [RECT { left: 0, top: 23, right: self.fonts.width(t(4911), Font::Normal) + 8, bottom: 37 }, RECT { left: 0, top: 41, right: wide, bottom: 62 }];
+        let mut rows = [self.row(&above), self.row(&below)];
+        rows[0].insert(1, (165, list.into()));
+        let width = rows.iter().map(panel::least).fold(WIDTH, i32::max);
+        self.place(&mut below, &mut rows[1], (WIDTH, width));
+        self.place(&mut [], &mut rows[0], (WIDTH, width));
+        let x = rows[0][1].0;
+        for (s, i) in above.iter_mut().zip([0, 2]) { s.at.0 = rows[0][i].0; }
+        self.open_panel(Kind::Upmix, t(4900), (width, 190), |a, p| {
             let t = |n| a.texts.get(n);
-            p.knob(FILL_ON, (55, 40), GREEN, 0.0, t(4903), t(4904), (t(4104), t(4105)), "", false);
-            p.label(FILL_TYPE_LABEL, 165, 23, 0, t(4911));
-            p.combo(FILL_TYPE, 165, 41, 110, &[t(4913), " 2      ->   5.1", " 2      ->   7.1", " 5.1   ->   7.1", " 4      ->   5.1", " 4      ->   7.1", " 2      ->   4"], 0, t(4912));
-            p.knob(FILL_WAY, (350, 40), PLAIN, 0.0, t(4907), t(4908), (t(4267), t(4268)), "", false);
-            p.knob(FILL_BASS, (60, 100), dial(0.0, 1.0, 0.01), 1.0, t(4925), t(4926), (t(4930), t(4931)), "%v", false);
-            p.knob(FRONT_REAR, (200, 100), dial(-20.0, 20.0, 0.1), 0.0, t(4915), t(4916), (t(4917), t(4918)), "%vm %cft", true);
-            p.knob(LEFT_RIGHT, (330, 100), dial(-20.0, 20.0, 0.1), 0.0, t(4921), t(4922), (t(4923), t(4924)), "%vm %cft", true);
+            p.knob(&above[0]);
+            p.label(FILL_TYPE_LABEL, x, 23, 0, t(4911));
+            p.combo(FILL_TYPE, x, 41, wide, &[t(4913), " 2      ->   5.1", " 2      ->   7.1", " 5.1   ->   7.1", " 4      ->   5.1", " 4      ->   7.1", " 2      ->   4"], 0, t(4912));
+            for s in above[1..].iter().chain(&below) { p.knob(s); }
             p.button(HELP, 10, 190 - 33, 88, t(4950), t(4951));
-            p.button(CLOSE, 470 - 98, 190 - 33, 88, t(4954), t(4955));
+            p.button(CLOSE, width - 98, 190 - 33, 88, t(4954), t(4955));
         });
         self.fill_effects();
     }
 
     fn open_effect_settings(&mut self) {
-        self.open_panel(Kind::EffectSettings, self.texts.get(4960), (300, 100), |a, p| {
+        let w = [4963, 4965].map(|n| self.fonts.width(self.texts.get(n), Font::Normal) + 2).into_iter().fold(185, i32::max);
+        let width = w + 115;
+        self.open_panel(Kind::EffectSettings, self.texts.get(4960), (width, 100), |a, p| {
             let t = |n| a.texts.get(n);
             for (id, y, text, v) in [(BASS_START, 10, 4963, a.state.limits.bass_freq), (TREBLE_START, 35, 4965, a.state.limits.treble_freq)] {
-                p.label(0, 10, y + 4, 185, t(text));
-                p.edit(id, 200, y, 50, &num::text(v), "");
-                p.label(0, 255, y + 4, 0, "Hz");
+                p.label(0, 10, y + 4, w, t(text));
+                p.edit(id, w + 15, y, 50, &num::text(v), "");
+                p.label(0, w + 70, y + 4, 0, "Hz");
             }
-            p.button(CLOSE, 300 - 98, 67, 88, t(4961), t(4962));
+            p.button(CLOSE, width - 98, 67, 88, t(4961), t(4962));
         });
     }
 
