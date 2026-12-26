@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows">
   <img src="https://img.shields.io/badge/Rust-2021-c43b2d?logo=rust" alt="Rust 2021">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv2-8a2be2" alt="GPLv2"></a>
-  <a href="https://github.com/pleechka/peace-rs/releases/latest"><img src="https://img.shields.io/github/v/release/pleechka/peace-rs?color=c43b2d" alt="Latest release"></a>
+  <a href="https://github.com/pleechka/peace-rs/releases/latest"><img src="https://img.shields.io/github/v/release/pleechka/peace-rs?label=release&color=c43b2d" alt="Latest release"></a>
 </p>
 
 <p align="center">
