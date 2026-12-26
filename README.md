@@ -30,7 +30,7 @@ The sound itself is changed by [Equalizer APO](https://sourceforge.net/projects/
 **Already know [Peace](https://sourceforge.net/projects/peace-equalizer-apo-extension/) by Peter Verbeek?** Then you know this window: same buttons, same `.peace` files, and your presets show up by themselves. The icon is red so that you can tell the two apart.
 
 <p align="center">
-  <img src="docs/peace-rs.png" alt="The main window switching between four presets while the level meter moves" width="831">
+  <img src="https://raw.githubusercontent.com/pleechka/peace-rs/main/docs/peace-rs.png" alt="The main window switching between four presets while the level meter moves" width="831">
 </p>
 
 > [!NOTE]
