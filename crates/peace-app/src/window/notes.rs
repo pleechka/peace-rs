@@ -427,3 +427,18 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs the internet: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn the_latest_release_can_be_installed() {
+        let release = Release::read(&String::from_utf8(net::fetch(RELEASES, |_, _| true).unwrap()).unwrap()).unwrap();
+        assert!(net::newer(&release.version, "0.2.0") && !release.notes.is_empty(), "{}", release.version);
+        let (address, hash) = release.setup.unwrap();
+        assert_eq!(net::sha256(&net::fetch(&address, |_, _| true).unwrap()), hash);
+    }
+}
