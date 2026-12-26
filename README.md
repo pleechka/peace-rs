@@ -12,38 +12,51 @@
 </p>
 
 <p align="center">
-  <a href="#why">Why</a> ·
-  <a href="#compared-with-peace">Compared with Peace</a> ·
+  <a href="https://github.com/pleechka/peace-rs/releases/latest"><img src="docs/download.svg" alt="Download for Windows" width="340"></a>
+</p>
+
+<p align="center">
+  <a href="#better-than-a-port">What's better</a> ·
   <a href="#getting-it">Getting it</a> ·
+  <a href="#compared-with-peace">Compared with Peace</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#how-it-is-tested">Tests</a>
 </p>
 
-[Peace](https://sourceforge.net/projects/peace-equalizer-apo-extension/) by Peter Verbeek is the interface most people use for [Equalizer APO](https://sourceforge.net/projects/equalizerapo/). It can do almost anything, but on my PC the level meter stuttered and presets sometimes took a moment to kick in, and the PC isn't to blame. So I ported it from AutoIt to Rust.
+**peace-rs is a free equalizer for everything you hear on your PC.** Give small speakers more bass, make voices in films clearer, or take the harshness out of your headphones. Pick a preset or move the sliders, and the browser, games and music players all follow. There are ready-made settings for about 9000 headphones, too.
 
-It should feel like the Peace you already know: same window, same buttons, same `.peace` files. Two things look different on purpose: the icon is red, so you can tell the two apart, and the donation link in the window is gone. If you want to thank Peter, there is a link [at the end](#credits-and-license).
+The sound itself is changed by [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), a free program that works in the background and has no sliders of its own. peace-rs is the part you see and click. If Equalizer APO is missing, the setup gets it for you.
+
+**Already know [Peace](https://sourceforge.net/projects/peace-equalizer-apo-extension/) by Peter Verbeek?** Then you know this window: same buttons, same `.peace` files, and your presets show up by themselves. The icon is red so that you can tell the two apart.
 
 <p align="center">
   <img src="docs/peace-rs.png" alt="The main window switching between four presets while the level meter moves" width="831">
 </p>
 
 > [!NOTE]
-> This is an unofficial port. All windows of Peace are there, but it's young and has been tried on few computers so far. If something is off, [tell me](https://github.com/pleechka/peace-rs/issues).
+> This is an unofficial version. All windows of Peace are there, but it's young and has been tried on few computers so far. If something is off, [tell me](https://github.com/pleechka/peace-rs/issues).
 
-## Why
+## Better than a port
 
-Two things made the original feel slow, and both are easy to find in its source:
+It started as a plain port. On my PC the level meter of Peace stuttered and presets sometimes took a moment to kick in, and the PC isn't to blame, so I rewrote it from AutoIt in Rust. By now it does more than that: many of the things below are what people have been asking for.
 
-- **Everything runs in one thread.** The meter gets its turn at most once every 80 ms, and only if nothing else is busy.
-- **Saving blocks the window.** While Equalizer APO is reading `config.txt`, Peace waits for it, for up to three seconds, and the whole window waits too.
+- **It finds out why you hear no difference.** That's the question most people have with Equalizer APO. Click *No effect?* and peace-rs goes through everything that can be in the way: is Equalizer APO there, is it connected to the device you are listening on, did a Windows update get in between? You get the reason and a button that takes care of it. *New in 1.1*
+- **One setup for everything.** It downloads Equalizer APO from its official page and starts its installer. peace-rs itself doesn't need administrator rights. *New in 1.1*
+- **Dark when Windows is dark.** It switches along with Windows, all windows included. If you prefer it light, untick it under *Settings* → *Appearance*. *New in 1.1*
+- **Nothing blocks the window.** While Equalizer APO is reading `config.txt`, Peace waits for it, for up to three seconds, and the whole window waits too. In peace-rs the files have their own thread.
+- **A smooth meter.** In Peace everything takes turns in one thread, and the meter gets its turn at most once every 80 ms. In peace-rs it moves about 60 times a second.
+- **It leaves your PC alone.** The window only wakes up when there is something new to draw. Minimised, it needs no CPU at all.
+- **A complete Russian translation**, and a few bugs less. The [details](#things-that-behave-differently) are below.
 
-In peace-rs the sound level and the files each have their own thread. The window only wakes up when there is something new to draw.
+<p align="center">
+  <img src="docs/dark.png" alt="The main window in its dark look" width="620">
+</p>
 
 ## Compared with Peace
 
 ### Speed
 
-| | Peace 1.7.0.12 | peace-rs 1.0.0 |
+| | Peace 1.7.0.12 | peace-rs |
 |---|---:|---:|
 | Meter updates per second | 18 | **58** |
 | Typical gap between two updates | 44 ms | **17 ms** |
@@ -51,13 +64,14 @@ In peace-rs the sound level and the files each have their own thread. The window
 | CPU while the meter moves (one core) | 4.7–16.9 % | **0.6–1.6 %** |
 | CPU while minimised | not measured | **0 %** |
 | Memory (working set) | 46 MB | **23–40 MB** |
-| Size of the program | 26.4 MB | **13.4 MB** |
+| Size of the program | 26.4 MB | **5 MB**, plus 8.5 MB for themes and headphones |
+| Start, until everything is drawn | not measured | **0.2 s** |
 | Window while `config.txt` is locked | waits up to 3 s | **keeps running** |
 
 <details>
 <summary>How these numbers were measured</summary>
 
-All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was measured with music playing. peace-rs was measured with its built-in test signal (`--demo`), which moves the bars in almost every frame, so that's its worst case. When it's quiet the CPU use drops to almost nothing. Most of the program file is data: themes, equalizations for headphones, translations and pictures. The runs were not made at the same moment, so read the table as "roughly this much", not as a lab result.
+All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was measured with music playing. peace-rs was measured with its built-in test signal (`--demo`), which moves the bars in almost every frame, so that's its worst case. When it's quiet the CPU use drops to almost nothing. The numbers for peace-rs are from 1.0.0. I compared 1.1 with the version before it in the same way: it starts in 0.20 instead of 0.24 seconds, needs 1.5 MB less memory and just as little CPU. Themes and headphones are in a file of their own, because Windows checks the whole program at every start. The runs were not made at the same moment, so read the table as "roughly this much", not as a lab result.
 
 </details>
 
@@ -85,9 +99,13 @@ All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was mea
 | Settings, simple interface, export | ✅ | ✅ |
 | Themes | ✅ | ✅ without the two *Retro-Modern* ones, see below |
 | Setup | ✅ | ✅ no administrator rights needed |
+| Setup brings Equalizer APO | – | ✅ |
+| Finds the reason when nothing changes | – | ✅ |
+| Dark look that follows Windows | – | ✅ |
 
 ### Things that behave differently
 
+- The donation link in the window is gone. If you want to thank Peter, there is a link [at the end](#credits-and-license).
 - Peace saves the quality of the *Mid* filter but loads the one of *Side* in its place. peace-rs loads the right one.
 - In the Russian and German translations two checkboxes of the speaker window have labels from an older version. peace-rs shows what they really do.
 - If Peace is running, peace-rs doesn't write anything. Both use the same files, and two programs fighting over your sound is no fun.
@@ -108,9 +126,12 @@ All on the same Windows 11 PC (2560×1440), over 12 to 20 seconds. Peace was mea
 
 ## Getting it
 
-1. Install [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) and tick your sound device in its Device Selector. Restart Windows.
-2. Download `peace-rs-…-setup.exe` from the [latest release](https://github.com/pleechka/peace-rs/releases/latest) and start it.
-3. Press **Install**, then **Start Peace-rs**.
+1. [Download the setup](https://github.com/pleechka/peace-rs/releases/latest) (`peace-rs-…-setup.exe`) and start it.
+2. If it says that Equalizer APO isn't installed, press **Install Equalizer APO**. Its installer opens and shows a list of your sound devices: tick the headphones and speakers you use.
+3. Press **Install** and restart Windows once if Equalizer APO is new.
+4. Start peace-rs, play some music and click *Bass Boost* in the list.
+
+You don't hear a difference? Click **No effect?** at the top right.
 
 If you already use Peace, close it first. Your presets and settings show up in peace-rs by themselves, and Peace stays installed.
 
@@ -132,7 +153,7 @@ cd peace-rs
 cargo build --release
 ```
 
-The program ends up in `target\release\peace-rs.exe`. It is also the setup: rename it to something with "setup" in it, or start it with `--setup`.
+The program ends up in `target\release\peace-rs.exe`, with `peace-rs.dat` beside it. That file holds the themes and the headphones, so keep the two together. The program is also the setup: start it with `--setup`. To get a single file like the one in the releases, join them: `copy /b peace-rs.exe+peace-rs.dat peace-rs-setup.exe`.
 
 </details>
 
@@ -172,7 +193,7 @@ The first version drew its own interface with OpenGL. It was smooth, but it need
 ## How it is tested
 
 - **Same output.** `oracle` contains a small AutoIt interpreter. It runs the functions from Peace's own source and compares the results: 2,000 random presets, 198,199 lines, no difference.
-- **Same window.** The position and size of all 152 visible controls were read from a running Peace. A test checks every one of them, except the donation link and its pictures.
+- **Same window.** The position and size of all 152 visible controls were read from a running Peace. A test checks every one of them, except the donation link and its pictures. The only thing that was added is *No effect?*.
 - **Real use.** Tests open the actual window, click its buttons, type into its fields and look at the files afterwards. One of them does 1,500 random things in a row and checks after each that the window still shows the truth.
 - **Your files.** Opening and closing writes nothing as long as Equalizer APO already has what the window shows, editing never touches the preset file, and saving over an existing preset always asks first.
 
@@ -194,19 +215,21 @@ peace-rs has no accounts, telemetry or ads. It never sends your presets, your se
 - **GitHub**, at the start (or once a day, if you prefer): is there a newer version? It gets downloaded only when you press the button.
 - **SourceForge**, when you open the list of headphones: are there newer equalizations? If so, they are downloaded.
 
-As with any download, these sites see your IP address (privacy statements of [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement) and [SourceForge](https://slashdotmedia.com/privacy-statement/)). Untick *Check for a newer Peace-rs version* in the settings and both stop.
+When you press *Install Equalizer APO*, it also gets that installer from SourceForge. It only starts the file if its SHA-256 is the one I checked.
+
+As with any download, these sites see your IP address (privacy statements of [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement) and [SourceForge](https://slashdotmedia.com/privacy-statement/)). Untick *Check for a newer Peace-rs version* in the settings and the first two stop.
 
 ## Code signing policy
 
 **No release is signed yet.** The plan is to apply to the SignPath Foundation, which signs open source programs for free. If they accept peace-rs, this will apply: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
 - **Who:** [pleechka](https://github.com/pleechka) writes and reviews the code, and approves every signature by hand.
-- **What:** only the setup, which is also the program. After 1.0.0, [GitHub builds it](.github/workflows/release.yml) from the source in this repository.
+- **What:** only the setup, which contains the program. After 1.0.0, [GitHub builds it](.github/workflows/release.yml) from the source in this repository.
 - **Your data:** see [Privacy](#privacy).
 
 ## Credits and license
 
-Peace is the work of **Peter Verbeek** (P.E. Verbeek), including the design of the window, the pictures and the presets used here. The translations come with Peace too. About two thirds of the Russian texts are by I. Tikhonov, the rest was translated for peace-rs. Equalizer APO is by Jonas Thedering. Neither of them has anything to do with this port, so please don't send them bug reports about it. If Peace has been useful to you, [consider supporting it](https://sourceforge.net/projects/peace-equalizer-apo-extension/).
+Peace is the work of **Peter Verbeek** (P.E. Verbeek), including the design of the window, the pictures and the presets used here. The translations come with Peace too. About two thirds of the Russian texts are by I. Tikhonov, the rest was translated for peace-rs. Equalizer APO is by Jonas Thedering. Neither of them has anything to do with peace-rs, so please don't send them bug reports about it. If Peace has been useful to you, [consider supporting it](https://sourceforge.net/projects/peace-equalizer-apo-extension/).
 
 The equalizations for headphones come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen (MIT), its [fork](https://github.com/iwalton3/AutoEq) by Ian Walton, and [OPRA](https://github.com/opra-project/OPRA) by Roon Labs and its contributors ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). They are included in the short form Peter Verbeek made of them for Peace.
 
