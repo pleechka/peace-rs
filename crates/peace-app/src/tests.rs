@@ -952,7 +952,9 @@ fn the_window_is_the_one_of_peace() {
         let moved = if line.ends_with("Индикатор пиковых значений") { 12 } else if line.ends_with("Уровень -30 dB") { 4 } else { 2 };
         // The translator is thanked in the README instead of the first line of the window.
         let shorter = line.contains("Пользовательский интерфейс");
-        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= moved && ((q[2] - p[2]).abs() <= 4 || shorter && q[2] < p[2]);
+        // Peace has no Russian for this one.
+        let longer = line.ends_with("On taskbar");
+        let same = |q: &[i32; 4]| q[1] == p[1] && q[3] == p[3] && (q[0] - p[0]).abs() <= moved && ((q[2] - p[2]).abs() <= 4 || shorter && q[2] < p[2] || longer && q[2] > p[2]);
         match ours.iter().position(|(class, q)| class == v[0] && same(q)) {
             Some(i) => { ours.swap_remove(i); }
             None => missing.push(line),

@@ -104,6 +104,9 @@ impl Texts {
     pub fn language(&self) -> &'static str { self.language }
 
     pub fn get(&self, id: u16) -> &'static str {
+        // The windows are tested in every language, so a text without a translation shows up there.
+        #[cfg(test)]
+        assert!(self.language != "Russian UTF8" || tests::in_russian(id), "text {id} is not translated");
         self.texts.get(&id).copied().unwrap_or("")
     }
 
@@ -127,6 +130,14 @@ impl Texts {
 mod tests {
     use super::*;
 
+    pub fn in_russian(id: u16) -> bool {
+        static MISSING: std::sync::LazyLock<HashSet<u16>> = std::sync::LazyLock::new(|| {
+            let ids = |name| parse(LANGUAGES.iter().find(|l| l.0 == name).unwrap().1).filter(|t| !t.1.is_empty()).map(|t| t.0).collect::<HashSet<u16>>();
+            &ids("English") - &ids("Russian UTF8")
+        });
+        !MISSING.contains(&id)
+    }
+
     #[test]
     fn every_language_has_the_window_texts() {
         for (name, _) in LANGUAGES {
@@ -141,7 +152,8 @@ mod tests {
     fn translation_with_english_behind_it() {
         let t = Texts::new("Russian");
         assert_eq!(t.get(33), "Частоты");
-        assert_eq!(t.get(565), "On taskbar");
+        assert_eq!(t.get(565), "На панели задач");
+        assert_eq!(Texts::new("Turkish").get(8000), "MIDI panel");
         assert_eq!(t.with(262, "Rock"), "Удалить конфигурацию Rock?");
         assert_eq!((t.get(171), Texts::new("German").get(171)), ("Команда Copy", "Copy command"));
         assert_eq!(Texts::new("Klingon").get(33), "Frequencies");
