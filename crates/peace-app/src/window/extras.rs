@@ -1,6 +1,6 @@
 //! Predefined configurations, shortcuts and the export for Audacity.
 use super::*;
-use crate::{panel::{Event, Kind}, shortcut::{self, Shortcut}, start::{self, Show}};
+use crate::{panel::{Event, Kind}, shortcut::{self, Shortcut}, start::{self, Show}, store::Included};
 use peace_core::export::{self, Format};
 use windows::Win32::UI::Controls::Dialogs::GetSaveFileNameW;
 
@@ -131,6 +131,36 @@ impl App {
                 self.close_panel(Kind::Shortcut);
             }
             Err(e) => self.tell(&e.message()),
+        }
+    }
+
+    /// Asks before commands of the user in `config.txt` make room for Peace's.
+    pub fn set_up(&mut self) {
+        let t = |n| self.texts.get(n);
+        let file = self.state.store.dir.join("config.txt").display().to_string();
+        let setup = self.state.store.included();
+        let question = format!("{}\n\n{}\n\n{}", self.texts.with_all(0, &["config.txt", SHORT]), self.texts.with_all(1, &["config.txt", SHORT]), self.texts.with(2, &file));
+        match setup {
+            Included::Ready => return,
+            Included::NotInstalled => {
+                let text = t(12).to_string();
+                self.problem = Some(text.clone());
+                return self.tell(&text);
+            }
+            _ if !self.state.allowed() => return,
+            Included::Taken => if !self.ask_yes(&question) { return; },
+            Included::Free => {}
+        }
+        match self.state.store.include() {
+            Ok(()) => {
+                crate::log::write("config.txt now includes peace.txt");
+                self.problem = None;
+            }
+            Err(e) => {
+                let text = format!("{file}: {e}");
+                self.problem = Some(text.clone());
+                self.tell(&text);
+            }
         }
     }
 

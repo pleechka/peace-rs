@@ -3044,3 +3044,57 @@ fn the_midi_windows_have_room_in_every_language() {
     }
     assert!(tight.is_empty(), "{}\n{}", tight.len(), tight.join("\n"));
 }
+
+#[test]
+fn config_txt_is_set_up() {
+    use crate::store::{Included, Store};
+    let mut w = Window::open("set up");
+    let config = |w: &Window| w.read("config.txt");
+    let state = |w: &Window| Store::open(Some(w.dir.clone())).included();
+    w.answer(&[]);
+    w.app(|a| a.set_up());
+    assert_eq!((state(&w), config(&w).as_str()), (Included::Ready, "Include: peace.txt\r\n"));
+
+    // Nobody is asked about a missing or empty file or about the example.
+    let example = "Preamp: -6 dB\r\nInclude: example.txt\r\nGraphicEQ: 25 0; 40 0; 63 0; 100 0; 160 0; 250 0; 400 0; 630 0; 1000 0; 1600 0; 2500 0; 4000 0; 6300 0; 10000 0; 16000 0";
+    for text in [None, Some(" \r\n"), Some(example)] {
+        fs::remove_file(w.dir.join("config.txt")).unwrap();
+        if let Some(t) = text { fs::write(w.dir.join("config.txt"), t).unwrap(); }
+        assert_eq!(state(&w), Included::Free, "{text:?}");
+        w.app(|a| a.set_up());
+        assert_eq!((state(&w), config(&w).as_str()), (Included::Ready, "Include: peace.txt\r\n"));
+    }
+    assert!(!w.dir.join("configbeforePeace-rs.txt").exists());
+
+    // Own commands stay unless the user agrees, and then in a copy.
+    for (i, copy) in ["configbeforePeace-rs.txt", "configbeforePeace-rs1.txt"].into_iter().enumerate() {
+        let own = format!("Preamp: -{i} dB\r\n# Include: peace.txt\r\n");
+        fs::write(w.dir.join("config.txt"), &own).unwrap();
+        w.app(|a| a.set_up());
+        assert_eq!((state(&w), config(&w)), (Included::Taken, own.clone()));
+        w.answer(&["yes"]);
+        w.app(|a| a.set_up());
+        assert_eq!((state(&w), w.read(copy)), (Included::Ready, own));
+    }
+    // Other ways to write the same line.
+    for text in ["Device: all\r\ninclude :  PEACE.txt \r\n", "Include: C:\\somewhere\\peace.txt"] {
+        fs::write(w.dir.join("config.txt"), text).unwrap();
+        assert_eq!(state(&w), Included::Ready);
+    }
+    assert_eq!(Store::open(Some(w.dir.join("missing"))).included(), Included::NotInstalled);
+    w.close();
+}
+
+#[test]
+fn settings_keep_letters_of_every_alphabet() {
+    use crate::store::Store;
+    let w = Window::open("letters");
+    let store = Store::open(Some(w.dir.clone()));
+    for name in ["Концерт", "音楽", "Ελληνικά"] {
+        store.set("Selected Configuration", name);
+        assert_eq!(store.settings().string("General", "Selected Configuration"), name);
+    }
+    assert_eq!(store.settings().string("General", "Other"), "kept");
+    store.set_file(&w.dir.join("new.ini"), "Ключи", "音", "é");
+    assert_eq!(ini::Ini::parse(&ini::decode(&fs::read(w.dir.join("new.ini")).unwrap())).get("Ключи", "音"), Some("é"));
+}

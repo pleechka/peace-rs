@@ -212,8 +212,9 @@ pub fn run(mut options: Options) -> bool {
     let measured = options.measure.as_ref().map(|m| m.0);
     let quiet = measured.is_some() || options.demo;
     let (preset, mut hidden) = (options.preset.take(), options.hidden);
+    let asks = options.dir.is_none() && !quiet;
     let hwnd = create(options);
-    if with(hwnd, |a| a.password_known()) != Some(true) {
+    if with(hwnd, |a| { if asks { a.set_up(); } a.password_known() }) != Some(true) {
         // SAFETY: a window of this thread.
         unsafe { let _ = DestroyWindow(hwnd); }
         return false;
@@ -343,7 +344,7 @@ impl App {
         let store = Store::open(options.dir);
         let handle = hwnd.0 as isize;
         let writer = Writer::new(store.dir.clone(), move || win::post(HWND(handle as _), WRITTEN, 0, 0));
-        let included = store.included();
+        let included = store.included() == store::Included::Ready;
         let state = State::new(store, writer);
         let ini = &state.settings;
         skin::choose(Look::new(ini, &state.store.dir));

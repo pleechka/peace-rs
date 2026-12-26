@@ -1,6 +1,6 @@
 //! The Equalizer APO configuration folder: presets and Peace's settings file.
 use peace_core::{automation::Set, ini::{self, Ini}, model::Config, preset::{self, Limits}};
-use std::{fs, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
+use std::{fs, io::ErrorKind, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use windows::{
     core::{w, HSTRING, PCWSTR},
     Win32::{
@@ -10,6 +10,20 @@ use windows::{
 };
 
 pub const LAST: &str = "Last Configuration";
+/// What Equalizer APO's setup writes, without the spaces. Nobody misses it.
+const EXAMPLE: &str = "Preamp:-6dBInclude:example.txtGraphicEQ:250;400;630;1000;1600;2500;4000;6300;10000;16000;25000;40000;63000;100000;160000";
+
+/// How far Equalizer APO is from reading `peace.txt`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Included {
+    Ready,
+    /// Nothing in `config.txt` that could be lost.
+    Free,
+    /// `config.txt` has commands of its own.
+    Taken,
+    /// There is no folder for it.
+    NotInstalled,
+}
 
 pub struct Store {
     pub dir: PathBuf,
@@ -45,8 +59,15 @@ impl Store {
 
     pub fn set_in(&self, section: &str, key: &str, value: &str) { self.set_file(&self.dir.join("peace.ini"), section, key, value); }
 
-    pub fn set_file(&self, file: &Path, section: &str, key: &str, value: &str) {
-        let file = HSTRING::from(file.as_os_str());
+    pub fn set_file(&self, path: &Path, section: &str, key: &str, value: &str) {
+        let file = HSTRING::from(path.as_os_str());
+        // Windows would write other letters in the encoding of the file, which may not have them.
+        if ![section, key, value].iter().all(|t| t.is_ascii()) {
+            let old = fs::read(path);
+            let new = old.as_ref().is_err_and(|e| e.kind() == ErrorKind::NotFound);
+            let old = old.unwrap_or_default();
+            if new || !old.is_empty() && !old.starts_with(&[0xFF, 0xFE]) { let _ = fs::write(path, ini::wide(&ini::decode(&old))); }
+        }
         // SAFETY: all strings outlive the call.
         unsafe { let _ = WritePrivateProfileStringW(&HSTRING::from(section), &HSTRING::from(key), &HSTRING::from(value), &file); }
     }
@@ -111,9 +132,28 @@ impl Store {
     }
 
     /// Whether Equalizer APO is set up to read `peace.txt`.
-    pub fn included(&self) -> bool {
-        fs::read(self.dir.join("config.txt")).map(|b| ini::decode(&b)).unwrap_or_default().lines()
-            .any(|l| l.split_once(':').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("include") && Path::new(v.trim()).file_name().is_some_and(|f| f.eq_ignore_ascii_case("peace.txt"))))
+    pub fn included(&self) -> Included {
+        let text = match fs::read(self.dir.join("config.txt")) {
+            Ok(b) => ini::decode(&b),
+            Err(_) if !self.dir.is_dir() => return Included::NotInstalled,
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            // Something is there that can't be read, so it is not touched without a question.
+            Err(_) => return Included::Taken,
+        };
+        let there = text.lines()
+            .any(|l| l.split_once(':').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("include") && Path::new(v.trim()).file_name().is_some_and(|f| f.eq_ignore_ascii_case("peace.txt"))));
+        let words: String = text.split_whitespace().collect();
+        if there { Included::Ready } else if words.is_empty() || words == EXAMPLE { Included::Free } else { Included::Taken }
+    }
+
+    /// Makes Equalizer APO read `peace.txt` and nothing else. What was there is kept in another file.
+    pub fn include(&self) -> std::io::Result<()> {
+        let file = self.dir.join("config.txt");
+        if self.included() == Included::Taken {
+            let copy = (0..).map(|n| self.dir.join(if n == 0 { "configbeforePeace-rs.txt".into() } else { format!("configbeforePeace-rs{n}.txt") })).find(|f| !f.exists());
+            fs::copy(&file, copy.unwrap_or_default())?;
+        }
+        fs::write(file, "Include: peace.txt\r\n")
     }
 
     /// The original program writes the same files, so both must not run together.

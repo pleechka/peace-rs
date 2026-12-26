@@ -124,6 +124,11 @@ pub fn encode(text: &str) -> Vec<u8> {
     if text.is_ascii() {
         return text.as_bytes().to_vec();
     }
+    wide(text)
+}
+
+/// UTF-16, which Windows itself keeps for files with settings.
+pub fn wide(text: &str) -> Vec<u8> {
     let mut out = vec![0xFF, 0xFE];
     out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     out
